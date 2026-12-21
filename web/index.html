@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Spending Tracker</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon-192.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icons/icon-192.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="ambient ambient-a"></div>
+  <div class="ambient ambient-b"></div>
+
+  <!-- Login overlay -->
+  <div id="login-screen" class="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="login-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" width="28" height="28"><circle cx="12" cy="11" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M12 11V5a6 6 0 0 1 5.2 3z" fill="currentColor" opacity=".9"/><path d="M12 11l5.2-3A6 6 0 0 1 16 15.2z" fill="currentColor" opacity=".45"/></svg>
+        </div>
+        <p class="eyebrow">Personal finance</p>
+        <h1>Spending Tracker</h1>
+        <p class="login-sub">Your wallets, your spending, one clear view. Sign in with your PIN to sync across devices.</p>
+      </div>
+      <form id="login-form" class="login-form">
+        <label class="field-label" for="pin-input">PIN</label>
+        <input id="pin-input" type="password" inputmode="numeric" autocomplete="current-password" placeholder="Enter your PIN" class="input" required />
+        <p id="login-error" class="form-error"></p>
+        <button type="submit" class="btn btn-primary btn-full" id="login-btn">
+          <span>Unlock</span>
+          <svg viewBox="0 0 24 24" fill="none" width="18" height="18" aria-hidden="true"><path d="M5 12h14m-6-5 5 5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </form>
+      <p class="login-note">The PIN is the one you set on the server (<code>APP_PIN</code>). Data is stored in your Cloudflare D1 database.</p>
+    </div>
+  </div>
+
+  <!-- App shell -->
+  <div id="app" class="app hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><circle cx="12" cy="11" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M12 11V5a6 6 0 0 1 5.2 3z" fill="currentColor" opacity=".9"/></svg>
+        </div>
+        <span class="brand-name">Spending</span>
+      </div>
+      <nav class="nav" aria-label="Main">
+        <button class="nav-item active" data-page="dashboard">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-10.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+          <span>Dashboard</span>
+        </button>
+        <button class="nav-item" data-page="transactions">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M7 7h14M7 12h14M7 17h14M3 7h.01M3 12h.01M3 17h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Transactions</span>
+        </button>
+        <button class="nav-item" data-page="add">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Add expense</span>
+        </button>
+        <button class="nav-item" data-page="wallets">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h13A2.5 2.5 0 0 1 21 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5v-9Z" stroke="currentColor" stroke-width="1.7"/><path d="M16 12h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>Wallets</span>
+        </button>
+      </nav>
+      <div class="sidebar-foot">
+        <button class="nav-item nav-item-muted" id="logout-btn">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m7 14 5-5-5-5m5 5H9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Lock</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <p class="eyebrow" id="page-eyebrow">Overview</p>
+          <h2 class="page-title" id="page-title">Dashboard</h2>
+        </div>
+        <div class="topbar-right">
+          <div class="wallet-filter-wrap">
+            <label class="filter-label" for="global-wallet-filter">Wallet</label>
+            <select id="global-wallet-filter" class="select">
+              <option value="">All wallets</option>
+            </select>
+          </div>
+          <button class="btn btn-primary btn-add-top" id="top-add-btn">
+            <svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <span>Add</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- DASHBOARD -->
+        <section id="page-dashboard" class="page active">
+          <div class="metrics-grid">
+            <div class="metric-card metric-card-hero">
+              <div class="metric-top">
+                <span class="metric-label">Current money</span>
+                <span class="metric-pill metric-pill-teal">Live balance</span>
+              </div>
+              <p class="metric-value" id="metric-current">₱0.00</p>
+              <p class="metric-sub" id="metric-current-sub">Across all wallets</p>
+            </div>
+            <div class="metric-card">
+              <div class="metric-top">
+                <span class="metric-label">Total spent</span>
+                <span class="metric-icon metric-icon-rose" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M7 17 17 7M7 7h10v10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+              </div>
+              <p class="metric-value metric-value-sm" id="metric-spent">₱0.00</p>
+              <p class="metric-sub" id="metric-spent-sub">Selected period</p>
+            </div>
+            <div class="metric-card">
+              <div class="metric-top">
+                <span class="metric-label">Total income</span>
+                <span class="metric-icon metric-icon-mint" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M17 7 7 17M17 17H7V7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+              </div>
+              <p class="metric-value metric-value-sm" id="metric-income">₱0.00</p>
+              <p class="metric-sub">Money in</p>
+            </div>
+            <div class="metric-card">
+              <div class="metric-top">
+                <span class="metric-label">Transactions</span>
+                <span class="metric-icon metric-icon-sand" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M7 7h14M7 12h14M7 17h14M3 7h.01M3 12h.01M3 17h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                </span>
+              </div>
+              <p class="metric-value metric-value-sm" id="metric-count">0</p>
+              <p class="metric-sub">Logged entries</p>
+            </div>
+          </div>
+
+          <div class="dashboard-grid">
+            <div class="panel panel-chart">
+              <div class="panel-head">
+                <div>
+                  <p class="panel-eyebrow">Breakdown</p>
+                  <h3 class="panel-title">Spending by category</h3>
+                </div>
+                <span class="panel-badge" id="pie-total-badge">₱0</span>
+              </div>
+              <div class="pie-wrap">
+                <div class="pie-chart" id="pie-chart">
+                  <div class="pie-hole">
+                    <span class="pie-hole-label">Spent</span>
+                    <span class="pie-hole-value" id="pie-hole-value">₱0</span>
+                  </div>
+                </div>
+                <div class="pie-legend" id="pie-legend">
+                  <p class="empty-hint">No expenses yet.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel panel-history">
+              <div class="panel-head">
+                <div>
+                  <p class="panel-eyebrow">Activity</p>
+                  <h3 class="panel-title">Spending history</h3>
+                </div>
+                <div class="period-toggle" id="period-toggle">
+                  <button class="period-btn" data-days="7">7d</button>
+                  <button class="period-btn active" data-days="30">30d</button>
+                  <button class="period-btn" data-days="90">90d</button>
+                </div>
+              </div>
+              <div class="history-chart" id="history-chart">
+                <p class="empty-hint">No spending history yet.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel panel-recent">
+            <div class="panel-head">
+              <div>
+                <p class="panel-eyebrow">Latest</p>
+                <h3 class="panel-title">Recent transactions</h3>
+              </div>
+              <button class="btn btn-ghost btn-sm" id="view-all-tx-btn">View all</button>
+            </div>
+            <div class="tx-list" id="recent-tx-list">
+              <p class="empty-hint">No transactions yet. Add your first expense.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- TRANSACTIONS -->
+        <section id="page-transactions" class="page">
+          <div class="panel">
+            <div class="panel-head panel-head-wrap">
+              <div>
+                <p class="panel-eyebrow">Ledger</p>
+                <h3 class="panel-title">All transactions</h3>
+              </div>
+              <div class="tx-filters">
+                <select id="tx-wallet-filter" class="select select-sm">
+                  <option value="">All wallets</option>
+                </select>
+                <select id="tx-category-filter" class="select select-sm">
+                  <option value="">All categories</option>
+                </select>
+              </div>
+            </div>
+            <div class="tx-table-wrap">
+              <table class="tx-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Note</th>
+                    <th>Category</th>
+                    <th>Wallet</th>
+                    <th class="align-right">Amount</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="tx-table-body">
+                  <tr><td colspan="6" class="empty-cell">No transactions yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="tx-list-mobile" id="tx-list-mobile">
+              <p class="empty-hint">No transactions yet.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ADD / CHAT -->
+        <section id="page-add" class="page">
+          <div class="add-layout">
+            <div class="panel chat-panel">
+              <div class="panel-head">
+                <div>
+                  <p class="panel-eyebrow">AI assistant</p>
+                  <h3 class="panel-title">Log by message</h3>
+                </div>
+                <span class="panel-badge panel-badge-soft">Free AI</span>
+              </div>
+              <p class="chat-hint">Type naturally, like <span class="chat-example" data-msg="Spent 250 on lunch from Cash">"Spent 250 on lunch from Cash"</span> or <span class="chat-example" data-msg="Grab ride 180 from GCash">"Grab ride 180 from GCash"</span>.</p>
+              <div class="chat-messages" id="chat-messages">
+                <div class="chat-msg chat-msg-bot">
+                  <div class="chat-bubble">Hi! Tell me what you spent (or received) and I'll parse it for you. Include the amount and wallet name when you can.</div>
+                </div>
+              </div>
+              <div class="chat-compose">
+                <textarea id="chat-input" class="input chat-input" rows="2" placeholder="e.g. Spent 250 on lunch from Cash"></textarea>
+                <button class="btn btn-primary chat-send" id="chat-send-btn" aria-label="Send">
+                  <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="panel manual-panel">
+              <div class="panel-head">
+                <div>
+                  <p class="panel-eyebrow">Manual entry</p>
+                  <h3 class="panel-title">Add transaction</h3>
+                </div>
+              </div>
+              <form id="manual-form" class="manual-form">
+                <div class="form-row">
+                  <label class="field-label" for="tx-type">Type</label>
+                  <div class="segmented" id="tx-type-seg">
+                    <button type="button" class="seg-btn active" data-value="expense">Expense</button>
+                    <button type="button" class="seg-btn" data-value="income">Income</button>
+                  </div>
+                  <input type="hidden" id="tx-type" value="expense" />
+                </div>
+                <div class="form-row">
+                  <label class="field-label" for="tx-amount">Amount</label>
+                  <input id="tx-amount" type="number" step="0.01" min="0" class="input" placeholder="0.00" required />
+                </div>
+                <div class="form-row">
+                  <label class="field-label" for="tx-category">Category</label>
+                  <input id="tx-category" type="text" class="input" list="category-suggestions" placeholder="e.g. Food" required />
+                  <datalist id="category-suggestions">
+                    <option value="Food"><option value="Transport"><option value="Bills">
+                    <option value="Shopping"><option value="Health"><option value="Entertainment">
+                    <option value="Groceries"><option value="Education"><option value="Travel">
+                    <option value="Personal"><option value="Income"><option value="Other">
+                  </datalist>
+                </div>
+                <div class="form-row">
+                  <label class="field-label" for="tx-wallet">Wallet (deducted from)</label>
+                  <select id="tx-wallet" class="select" required></select>
+                </div>
+                <div class="form-row">
+                  <label class="field-label" for="tx-date">Date & time</label>
+                  <input id="tx-date" type="datetime-local" class="input" />
+                </div>
+                <div class="form-row">
+                  <label class="field-label" for="tx-note">Note</label>
+                  <input id="tx-note" type="text" class="input" placeholder="What was this for?" />
+                </div>
+                <p id="manual-error" class="form-error"></p>
+                <button type="submit" class="btn btn-primary btn-full" id="manual-submit-btn">Save transaction</button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- WALLETS -->
+        <section id="page-wallets" class="page">
+          <div class="panel">
+            <div class="panel-head panel-head-wrap">
+              <div>
+                <p class="panel-eyebrow">Accounts</p>
+                <h3 class="panel-title">Your wallets</h3>
+              </div>
+              <button class="btn btn-primary" id="add-wallet-btn">
+                <svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                <span>New wallet</span>
+              </button>
+            </div>
+            <div class="wallets-grid" id="wallets-grid">
+              <p class="empty-hint">No wallets yet. Create one to start tracking.</p>
+            </div>
+          </div>
+
+          <div class="panel panel-settings">
+            <div class="panel-head">
+              <div>
+                <p class="panel-eyebrow">Preferences</p>
+                <h3 class="panel-title">Settings</h3>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div>
+                <p class="settings-label">Currency</p>
+                <p class="settings-desc">Symbol/code shown with amounts (e.g. PHP, USD).</p>
+              </div>
+              <div class="settings-control">
+                <input id="setting-currency" type="text" class="input input-sm" value="PHP" maxlength="8" />
+                <button class="btn btn-ghost btn-sm" id="save-settings-btn">Save</button>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div>
+                <p class="settings-label">Export</p>
+                <p class="settings-desc">Download your transactions as a CSV file.</p>
+              </div>
+              <div class="settings-control">
+                <button class="btn btn-ghost btn-sm" id="export-btn">Export CSV</button>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div>
+                <p class="settings-label">Connection</p>
+                <p class="settings-desc">API: <code id="api-url-display" class="code-inline"></code></p>
+              </div>
+              <div class="settings-control">
+                <button class="btn btn-ghost btn-sm" id="refresh-btn">Refresh data</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="app-footer">
+        <span>Spending Tracker</span>
+        <span class="footer-dot" aria-hidden="true"></span>
+        <span id="footer-status">Synced locally in your browser, data stored in your D1 database.</span>
+      </footer>
+    </div>
+
+    <!-- Mobile bottom nav -->
+    <nav class="mobile-nav" aria-label="Main mobile">
+      <button class="mobile-nav-item active" data-page="dashboard">
+        <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><path d="M3 10.5 12 3l9 7.5V21a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-10.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        <span>Home</span>
+      </button>
+      <button class="mobile-nav-item" data-page="transactions">
+        <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><path d="M7 7h14M7 12h14M7 17h14M3 7h.01M3 12h.01M3 17h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <span>History</span>
+      </button>
+      <button class="mobile-nav-item mobile-nav-item-add" data-page="add" aria-label="Add expense">
+        <svg viewBox="0 0 24 24" fill="none" width="24" height="24"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+      <button class="mobile-nav-item" data-page="wallets">
+        <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h13A2.5 2.5 0 0 1 21 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5v-9Z" stroke="currentColor" stroke-width="1.7"/><path d="M16 12h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <span>Wallets</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Wallet modal -->
+  <div id="wallet-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="wallet-modal-title">
+    <div class="modal-backdrop" id="wallet-modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="wallet-modal-title">New wallet</h3>
+        <button class="icon-btn" id="wallet-modal-close" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <form id="wallet-form" class="modal-body">
+        <input type="hidden" id="wallet-id" />
+        <div class="form-row">
+          <label class="field-label" for="wallet-name">Wallet name</label>
+          <input id="wallet-name" type="text" class="input" placeholder="e.g. Cash, GCash, BPI" required />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="wallet-currency">Currency</label>
+          <input id="wallet-currency" type="text" class="input" value="PHP" maxlength="8" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="wallet-balance">Current balance</label>
+          <input id="wallet-balance" type="number" step="0.01" class="input" placeholder="0.00" value="0" />
+          <p class="field-hint">How much money is in this wallet right now.</p>
+        </div>
+        <p id="wallet-error" class="form-error"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="wallet-cancel-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="wallet-save-btn">Save wallet</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

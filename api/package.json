@@ -1,0 +1,15 @@
+{
+  "name": "spending-tracker-api",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "migrate:local": "wrangler d1 migrations apply spending-tracker-db --local",
+    "migrate:remote": "wrangler d1 migrations apply spending-tracker-db --remote"
+  },
+  "devDependencies": {
+    "wrangler": "^3.114.0"
+  },
+  "type": "module"
+}

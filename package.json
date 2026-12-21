@@ -1,0 +1,6 @@
+{
+  "name": "spending-tracker",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": ["web", "api"]
+}

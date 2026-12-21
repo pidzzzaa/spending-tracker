@@ -1,0 +1,952 @@
+/**
+ * Spending Tracker - Frontend App
+ * Talks to the Cloudflare Worker API (config.js: window.API_BASE_URL)
+ */
+(() => {
+  'use strict';
+
+  // -------------------- State --------------------
+  const state = {
+    token: localStorage.getItem('st_token') || '',
+    currency: localStorage.getItem('st_currency') || 'PHP',
+    wallets: [],
+    transactions: [],
+    dashboard: null,
+    currentPage: 'dashboard',
+    selectedWalletId: localStorage.getItem('st_wallet_filter') || '',
+    periodDays: 30,
+    pendingParse: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const $$ = (sel, ctx = document) => Array.from(ctx.querySelectorAll(sel));
+
+  const CATEGORY_COLORS = {
+    Food: '#0f766e',
+    Transport: '#3b82a1',
+    Bills: '#d4a24a',
+    Shopping: '#d9777a',
+    Health: '#6a9a7b',
+    Entertainment: '#8b7aa8',
+    Groceries: '#7aa07a',
+    Education: '#5b8fb0',
+    Travel: '#4f9a94',
+    Personal: '#c28b6a',
+    Income: '#4a9a72',
+    Other: '#9aa6a2',
+  };
+  const PALETTE = ['#0f766e','#3b82a1','#d4a24a','#d9777a','#6a9a7b','#8b7aa8','#7aa07a','#5b8fb0','#c28b6a','#9aa6a2'];
+
+  // -------------------- Helpers --------------------
+  function apiBase() {
+    return (window.API_BASE_URL || 'http://localhost:8787').replace(/\/+$/, '');
+  }
+
+  function fmtMoney(amount, currency) {
+    const cur = currency || state.currency || 'PHP';
+    const n = Number(amount || 0);
+    const abs = Math.abs(n);
+    const formatted = abs.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    // common symbols
+    const sym = { PHP: '₱', USD: '$', EUR: '€', GBP: '£', JPY: '¥' }[cur.toUpperCase()] || (cur.toUpperCase() + ' ');
+    return (n < 0 ? '-' : '') + sym + formatted;
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function fmtDateTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  function toLocalInputValue(iso) {
+    const d = iso ? new Date(iso) : new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    const mm = pad(d.getMonth() + 1);
+    const dd = pad(d.getDate());
+    const hh = pad(d.getHours());
+    const mi = pad(d.getMinutes());
+    return `${yyyy}-${mm}-${dd}T${hh}:${mi}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function toast(msg, type = 'ok') {
+    const el = $('toast');
+    el.textContent = msg;
+    el.className = 'toast show' + (type === 'error' ? ' error' : '');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => { el.classList.remove('show'); }, 2800);
+  }
+
+  function setFooterStatus(msg) { $('footer-status').textContent = msg; }
+
+  // -------------------- API --------------------
+  async function api(path, opts = {}) {
+    const url = apiBase() + path;
+    const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+    if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+    const res = await fetch(url, { ...opts, headers });
+    const text = await res.text();
+    let data;
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+    if (!res.ok) {
+      if (res.status === 401) {
+        // token invalid
+        handleLogout(true);
+        throw new Error(data.error || 'Session expired. Please log in again.');
+      }
+      throw new Error(data.error || ('Request failed (' + res.status + ')'));
+    }
+    return data;
+  }
+
+  async function apiGet(path) { return api(path, { method: 'GET' }); }
+  async function apiPost(path, body) { return api(path, { method: 'POST', body: JSON.stringify(body || {}) }); }
+  async function apiPatch(path, body) { return api(path, { method: 'PATCH', body: JSON.stringify(body || {}) }); }
+  async function apiDelete(path) { return api(path, { method: 'DELETE' }); }
+
+  // -------------------- Auth --------------------
+  async function handleLoginSubmit(e) {
+    e.preventDefault();
+    const pin = $('pin-input').value.trim();
+    const errEl = $('login-error');
+    const btn = $('login-btn');
+    errEl.textContent = '';
+    if (!pin) { errEl.textContent = 'Enter your PIN.'; return; }
+    btn.disabled = true;
+    btn.querySelector('span').textContent = 'Unlocking...';
+    try {
+      const data = await apiPost('/api/auth/login', { pin });
+      state.token = data.token;
+      localStorage.setItem('st_token', state.token);
+      $('pin-input').value = '';
+      await bootApp();
+    } catch (err) {
+      errEl.textContent = err.message || 'Login failed.';
+    } finally {
+      btn.disabled = false;
+      btn.querySelector('span').textContent = 'Unlock';
+    }
+  }
+
+  function handleLogout(silent) {
+    state.token = '';
+    localStorage.removeItem('st_token');
+    state.wallets = [];
+    state.transactions = [];
+    state.dashboard = null;
+    $('app').classList.add('hidden');
+    $('login-screen').classList.remove('hidden');
+    if (!silent) toast('Locked.');
+  }
+
+  async function bootApp() {
+    // verify token by calling /api/me
+    try {
+      await apiGet('/api/me');
+    } catch (err) {
+      $('login-error').textContent = 'Could not connect. Check your API URL in web/config.js and that the server is running.';
+      $('login-screen').classList.remove('hidden');
+      $('app').classList.add('hidden');
+      return;
+    }
+    $('login-screen').classList.add('hidden');
+    $('app').classList.remove('hidden');
+    $('api-url-display').textContent = apiBase();
+    syncCurrencyInputs();
+    await loadAll();
+    navigateTo(state.currentPage || 'dashboard');
+  }
+
+  // -------------------- Data loading --------------------
+  async function loadAll() {
+    setFooterStatus('Syncing...');
+    try {
+      await Promise.all([loadWallets(), loadDashboard(), loadTransactions()]);
+      setFooterStatus('Synced with your database.');
+    } catch (err) {
+      console.error(err);
+      setFooterStatus('Sync failed: ' + err.message);
+      toast(err.message, 'error');
+    }
+  }
+
+  async function loadWallets() {
+    const data = await apiGet('/api/wallets');
+    state.wallets = data.wallets || [];
+    renderWalletOptions();
+    renderWalletsPage();
+  }
+
+  async function loadDashboard() {
+    const params = new URLSearchParams();
+    if (state.selectedWalletId) params.set('walletId', state.selectedWalletId);
+    // period filter
+    const from = new Date();
+    from.setDate(from.getDate() - state.periodDays);
+    params.set('from', from.toISOString());
+    const data = await apiGet('/api/dashboard?' + params.toString());
+    state.dashboard = data;
+    // keep wallets list in sync for balances
+    if (data.wallets) {
+      // merge balances into state.wallets
+      for (const dw of data.wallets) {
+        const w = state.wallets.find(x => x.id === dw.id);
+        if (w) w.current_balance = dw.current_balance;
+      }
+    }
+    renderDashboard();
+  }
+
+  async function loadTransactions() {
+    const params = new URLSearchParams();
+    params.set('limit', '200');
+    // honor the global wallet filter on transactions page as well (but also allow local override)
+    const wf = $('tx-wallet-filter') ? $('tx-wallet-filter').value : state.selectedWalletId;
+    if (wf) params.set('walletId', wf);
+    const cf = $('tx-category-filter') ? $('tx-category-filter').value : '';
+    if (cf) params.set('category', cf);
+    const data = await apiGet('/api/transactions?' + params.toString());
+    state.transactions = data.transactions || [];
+    renderTransactions();
+    renderCategoryFilter();
+  }
+
+  // -------------------- Navigation --------------------
+  const PAGE_META = {
+    dashboard: { title: 'Dashboard', eyebrow: 'Overview' },
+    transactions: { title: 'Transactions', eyebrow: 'Ledger' },
+    add: { title: 'Add expense', eyebrow: 'New entry' },
+    wallets: { title: 'Wallets', eyebrow: 'Accounts' },
+  };
+
+  function navigateTo(page) {
+    state.currentPage = page;
+    $$('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
+    $$('.nav-item[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
+    $$('.mobile-nav-item[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
+    const meta = PAGE_META[page] || PAGE_META.dashboard;
+    $('page-title').textContent = meta.title;
+    $('page-eyebrow').textContent = meta.eyebrow;
+    // page-specific refreshes
+    if (page === 'transactions') loadTransactions().catch(console.error);
+    if (page === 'dashboard') loadDashboard().catch(console.error);
+    if (page === 'add') {
+      populateTxWalletSelect();
+      setDefaultTxDate();
+    }
+  }
+
+  // -------------------- Render: wallet options --------------------
+  function renderWalletOptions() {
+    const selects = ['global-wallet-filter', 'tx-wallet-filter'];
+    selects.forEach(id => {
+      const sel = $(id);
+      if (!sel) return;
+      const prev = sel.value;
+      const first = sel.id === 'global-wallet-filter' ? '<option value="">All wallets</option>' : '<option value="">All wallets</option>';
+      sel.innerHTML = first + state.wallets.map(w =>
+        `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)}</option>`
+      ).join('');
+      // restore
+      const want = (id === 'global-wallet-filter') ? state.selectedWalletId : prev;
+      if (want && state.wallets.some(w => w.id === want)) sel.value = want;
+      else sel.value = '';
+    });
+    // global filter is source of truth
+    $('global-wallet-filter').value = state.selectedWalletId && state.wallets.some(w => w.id === state.selectedWalletId) ? state.selectedWalletId : '';
+    if (!$('global-wallet-filter').value) state.selectedWalletId = '';
+
+    populateTxWalletSelect();
+  }
+
+  function populateTxWalletSelect() {
+    const sel = $('tx-wallet');
+    if (!sel) return;
+    const prev = sel.value;
+    if (!state.wallets.length) {
+      sel.innerHTML = '<option value="">No wallets yet — create one first</option>';
+      return;
+    }
+    sel.innerHTML = state.wallets.map(w =>
+      `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)} (${escapeHtml(w.currency || state.currency)})</option>`
+    ).join('');
+    if (prev && state.wallets.some(w => w.id === prev)) sel.value = prev;
+    else if (state.selectedWalletId && state.wallets.some(w => w.id === state.selectedWalletId)) sel.value = state.selectedWalletId;
+  }
+
+  function renderCategoryFilter() {
+    const sel = $('tx-category-filter');
+    if (!sel) return;
+    const prev = sel.value;
+    const cats = [...new Set(state.transactions.map(t => t.category).filter(Boolean))].sort();
+    sel.innerHTML = '<option value="">All categories</option>' + cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    if (prev && cats.includes(prev)) sel.value = prev;
+  }
+
+  // -------------------- Render: Dashboard --------------------
+  function renderDashboard() {
+    const d = state.dashboard;
+    if (!d) return;
+    const cur = (state.wallets.find(w => w.id === state.selectedWalletId)?.currency) || state.currency;
+
+    $('metric-current').textContent = fmtMoney(d.current_money, cur);
+    $('metric-current-sub').textContent = state.selectedWalletId
+      ? `Balance for ${walletName(state.selectedWalletId)}`
+      : `Across ${state.wallets.length} wallet${state.wallets.length === 1 ? '' : 's'}`;
+
+    $('metric-spent').textContent = fmtMoney(d.total_spent, cur);
+    $('metric-spent-sub').textContent = `Last ${state.periodDays} days`;
+
+    $('metric-income').textContent = fmtMoney(d.total_income, cur);
+    $('metric-count').textContent = String(d.tx_count || 0);
+
+    renderPie(d.by_category || [], d.total_spent || 0, cur);
+    renderHistory(d.history || [], cur);
+    renderRecent(d.recent || [], cur);
+  }
+
+  function walletName(id) {
+    const w = state.wallets.find(x => x.id === id);
+    return w ? w.name : 'Wallet';
+  }
+
+  function renderPie(byCategory, total, currency) {
+    const chart = $('pie-chart');
+    const legend = $('pie-legend');
+    const hole = $('pie-hole-value');
+    const badge = $('pie-total-badge');
+    hole.textContent = fmtMoney(total, currency);
+    badge.textContent = fmtMoney(total, currency);
+
+    if (!byCategory.length || total <= 0) {
+      chart.style.background = 'conic-gradient(#e6ecea 0deg 360deg)';
+      legend.innerHTML = '<p class="empty-hint">No expenses in this period.</p>';
+      return;
+    }
+
+    let acc = 0;
+    const stops = byCategory.map((c, i) => {
+      const val = Number(c.total || 0);
+      const start = (acc / total) * 360;
+      acc += val;
+      const end = (acc / total) * 360;
+      const color = CATEGORY_COLORS[c.category] || PALETTE[i % PALETTE.length];
+      return { ...c, color, start, end, pct: total ? (val / total) * 100 : 0 };
+    });
+    const gradient = stops.map(s => `${s.color} ${s.start}deg ${s.end}deg`).join(', ');
+    chart.style.background = `conic-gradient(${gradient})`;
+
+    legend.innerHTML = stops.map(s => `
+      <div class="legend-item">
+        <span class="legend-dot" style="background:${s.color}"></span>
+        <span class="legend-name" title="${escapeHtml(s.category)}">${escapeHtml(s.category)}</span>
+        <span class="legend-val">${escapeHtml(fmtMoney(s.total, currency))}</span>
+        <span class="legend-pct">${s.pct.toFixed(0)}%</span>
+      </div>
+    `).join('');
+  }
+
+  function renderHistory(history, currency) {
+    const el = $('history-chart');
+    if (!history.length) {
+      el.innerHTML = '<p class="empty-hint">No spending history in this period.</p>';
+      return;
+    }
+    // Build a day map over the selected period
+    const map = new Map();
+    history.forEach(h => map.set(h.day, Number(h.total || 0)));
+
+    // Determine range
+    const days = [];
+    const end = new Date();
+    const start = new Date();
+    start.setDate(end.getDate() - (state.periodDays - 1));
+    for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+      const key = d.toISOString().slice(0, 10);
+      days.push({ key, label: d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), total: map.get(key) || 0 });
+    }
+
+    // If too many days, group into buckets
+    let buckets = days;
+    if (days.length > 14) {
+      const size = days.length > 60 ? 7 : 3; // weekly for 90d, 3-day for 30d
+      buckets = [];
+      for (let i = 0; i < days.length; i += size) {
+        const chunk = days.slice(i, i + size);
+        const total = chunk.reduce((s, x) => s + x.total, 0);
+        const label = chunk.length === 1 ? chunk[0].label : (chunk[0].label.split(' ')[1] || chunk[0].label);
+        const fullLabel = chunk.length === 1 ? chunk[0].label : (chunk[0].label + '–' + chunk[chunk.length-1].label.split(' ').pop());
+        buckets.push({ key: chunk[0].key, label: label, fullLabel, total });
+      }
+    } else {
+      buckets = days.map(d => ({ ...d, fullLabel: d.label, label: d.label.split(' ')[1] || d.label }));
+    }
+
+    const max = Math.max(...buckets.map(b => b.total), 1);
+    el.innerHTML = buckets.map(b => {
+      const h = Math.round((b.total / max) * 100);
+      const height = b.total > 0 ? Math.max(4, h) : 0;
+      return `
+        <div class="bar-group" title="${escapeHtml(b.fullLabel)}: ${escapeHtml(fmtMoney(b.total, currency))}">
+          <div class="bar-track">
+            <div class="bar-fill" style="height:${height}%"></div>
+          </div>
+          <span class="bar-label">${escapeHtml(b.label)}</span>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderRecent(items, currency) {
+    const el = $('recent-tx-list');
+    if (!items.length) {
+      el.innerHTML = '<p class="empty-hint">No transactions yet. Add your first expense.</p>';
+      return;
+    }
+    el.innerHTML = items.map(t => txRowHtml(t, currency)).join('');
+  }
+
+  function txRowHtml(t, currency) {
+    const isIncome = t.type === 'income';
+    const sign = isIncome ? '+' : '-';
+    const amtClass = isIncome ? 'tx-amount-income' : 'tx-amount-expense';
+    const iconClass = isIncome ? 'tx-icon-income' : 'tx-icon-expense';
+    const icon = isIncome ? '↓' : '↑';
+    const title = t.note || t.category || (isIncome ? 'Income' : 'Expense');
+    const meta = `${t.category || 'Other'} · ${t.wallet_name || 'Wallet'} · ${fmtDateTime(t.occurred_at)}`;
+    return `
+      <div class="tx-row">
+        <div class="tx-icon ${iconClass}" aria-hidden="true">${icon}</div>
+        <div class="tx-info">
+          <p class="tx-title" title="${escapeHtml(title)}">${escapeHtml(title)}</p>
+          <p class="tx-meta">${escapeHtml(meta)}</p>
+        </div>
+        <div class="tx-amount ${amtClass}">${sign}${escapeHtml(fmtMoney(t.amount, currency))}</div>
+      </div>
+    `;
+  }
+
+  // -------------------- Render: Transactions --------------------
+  function renderTransactions() {
+    const tbody = $('tx-table-body');
+    const mobile = $('tx-list-mobile');
+    const currency = state.currency;
+    if (!state.transactions.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No transactions yet.</td></tr>';
+      mobile.innerHTML = '<p class="empty-hint">No transactions yet.</p>';
+      return;
+    }
+    tbody.innerHTML = state.transactions.map(t => {
+      const isIncome = t.type === 'income';
+      const sign = isIncome ? '+' : '-';
+      const cls = isIncome ? 'tx-amount-income' : 'tx-amount-expense';
+      return `
+        <tr>
+          <td>${escapeHtml(fmtDate(t.occurred_at))}</td>
+          <td>${escapeHtml(t.note || '—')}</td>
+          <td><span class="cat-pill">${escapeHtml(t.category)}</span></td>
+          <td><span class="wallet-pill">${escapeHtml(t.wallet_name || '')}</span></td>
+          <td class="align-right"><span class="tx-amount ${cls}">${sign}${escapeHtml(fmtMoney(t.amount, currency))}</span></td>
+          <td class="align-right">
+            <button class="icon-btn btn-delete-tx" data-id="${escapeHtml(t.id)}" title="Delete" aria-label="Delete transaction">
+              <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    mobile.innerHTML = state.transactions.map(t => {
+      const isIncome = t.type === 'income';
+      const sign = isIncome ? '+' : '-';
+      const cls = isIncome ? 'tx-amount-income' : 'tx-amount-expense';
+      return `
+        <div class="tx-row">
+          <div class="tx-icon ${isIncome ? 'tx-icon-income' : 'tx-icon-expense'}" aria-hidden="true">${isIncome ? '↓' : '↑'}</div>
+          <div class="tx-info">
+            <p class="tx-title">${escapeHtml(t.note || t.category)}</p>
+            <p class="tx-meta">${escapeHtml(t.category)} · ${escapeHtml(t.wallet_name || '')} · ${escapeHtml(fmtDate(t.occurred_at))}</p>
+          </div>
+          <div class="tx-amount ${cls}">${sign}${escapeHtml(fmtMoney(t.amount, currency))}</div>
+          <button class="icon-btn btn-delete-tx" data-id="${escapeHtml(t.id)}" aria-label="Delete transaction">
+            <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // -------------------- Render: Wallets --------------------
+  function renderWalletsPage() {
+    const grid = $('wallets-grid');
+    if (!state.wallets.length) {
+      grid.innerHTML = '<p class="empty-hint">No wallets yet. Create one to start tracking.</p>';
+      return;
+    }
+    const cur = state.currency;
+    grid.innerHTML = state.wallets.map(w => `
+      <div class="wallet-card">
+        <div class="wallet-card-top">
+          <div>
+            <p class="wallet-name">${escapeHtml(w.name)}</p>
+            <p class="wallet-currency">${escapeHtml(w.currency || cur)}</p>
+          </div>
+          <div class="wallet-actions">
+            <button class="icon-btn btn-edit-wallet" data-id="${escapeHtml(w.id)}" title="Edit wallet" aria-label="Edit wallet">
+              <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 20h4l10-10a2 2 0 0 0-2.8-2.8L5.2 17.2 4 20Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+            </button>
+            <button class="icon-btn btn-delete-wallet" data-id="${escapeHtml(w.id)}" title="Delete wallet" aria-label="Delete wallet">
+              <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+        </div>
+        <p class="wallet-balance-label">Current balance</p>
+        <p class="wallet-balance">${escapeHtml(fmtMoney(w.current_balance, w.currency || cur))}</p>
+        <div class="wallet-card-foot">
+          <span>Starting: ${escapeHtml(fmtMoney(w.starting_balance, w.currency || cur))}</span>
+          <span>${escapeHtml(fmtDate(w.created_at))}</span>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  // -------------------- Wallet modal --------------------
+  function openWalletModal(wallet) {
+    $('wallet-error').textContent = '';
+    if (wallet) {
+      $('wallet-modal-title').textContent = 'Edit wallet';
+      $('wallet-id').value = wallet.id;
+      $('wallet-name').value = wallet.name;
+      $('wallet-currency').value = wallet.currency || state.currency;
+      $('wallet-balance').value = Number(wallet.current_balance || 0).toFixed(2);
+      $('wallet-save-btn').textContent = 'Save changes';
+    } else {
+      $('wallet-modal-title').textContent = 'New wallet';
+      $('wallet-id').value = '';
+      $('wallet-name').value = '';
+      $('wallet-currency').value = state.currency;
+      $('wallet-balance').value = '0';
+      $('wallet-save-btn').textContent = 'Save wallet';
+    }
+    $('wallet-modal').classList.remove('hidden');
+    setTimeout(() => $('wallet-name').focus(), 50);
+  }
+
+  function closeWalletModal() {
+    $('wallet-modal').classList.add('hidden');
+  }
+
+  async function handleWalletSubmit(e) {
+    e.preventDefault();
+    const id = $('wallet-id').value;
+    const name = $('wallet-name').value.trim();
+    const currency = $('wallet-currency').value.trim().toUpperCase() || state.currency;
+    const balance = Number($('wallet-balance').value || 0);
+    const err = $('wallet-error');
+    err.textContent = '';
+    if (!name) { err.textContent = 'Wallet name is required.'; return; }
+    if (!Number.isFinite(balance)) { err.textContent = 'Enter a valid balance.'; return; }
+    const btn = $('wallet-save-btn');
+    btn.disabled = true;
+    try {
+      if (id) {
+        await apiPatch('/api/wallets/' + encodeURIComponent(id), { name, currency, current_balance: balance });
+        toast('Wallet updated.');
+      } else {
+        await apiPost('/api/wallets', { name, currency, starting_balance: balance, current_balance: balance });
+        toast('Wallet created.');
+      }
+      closeWalletModal();
+      await loadWallets();
+      await loadDashboard();
+    } catch (err2) {
+      err.textContent = err2.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function handleDeleteWallet(id) {
+    const w = state.wallets.find(x => x.id === id);
+    if (!w) return;
+    if (!confirm(`Delete "${w.name}" and all its transactions? This cannot be undone.`)) return;
+    try {
+      await apiDelete('/api/wallets/' + encodeURIComponent(id));
+      if (state.selectedWalletId === id) {
+        state.selectedWalletId = '';
+        localStorage.removeItem('st_wallet_filter');
+      }
+      toast('Wallet deleted.');
+      await loadAll();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  // -------------------- Manual transaction --------------------
+  function setManualType(type) {
+    $('tx-type').value = type;
+    $$('#tx-type-seg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.value === type));
+  }
+
+  function setDefaultTxDate() {
+    if (!$('tx-date').value) $('tx-date').value = toLocalInputValue();
+  }
+
+  async function handleManualSubmit(e) {
+    e.preventDefault();
+    const err = $('manual-error');
+    err.textContent = '';
+    const type = $('tx-type').value;
+    const amount = Number($('tx-amount').value);
+    const category = $('tx-category').value.trim();
+    const wallet_id = $('tx-wallet').value;
+    const dateVal = $('tx-date').value;
+    const note = $('tx-note').value.trim();
+    if (!Number.isFinite(amount) || amount <= 0) { err.textContent = 'Enter a positive amount.'; return; }
+    if (!category) { err.textContent = 'Category is required.'; return; }
+    if (!wallet_id) { err.textContent = 'Choose a wallet (create one first if needed).'; return; }
+
+    const btn = $('manual-submit-btn');
+    btn.disabled = true;
+    try {
+      await apiPost('/api/transactions', {
+        type, amount, category, wallet_id, note,
+        occurred_at: dateVal ? new Date(dateVal).toISOString() : undefined,
+        source: 'manual',
+      });
+      toast(type === 'income' ? 'Income saved.' : 'Expense saved.');
+      $('tx-amount').value = '';
+      $('tx-note').value = '';
+      await loadAll();
+      setDefaultTxDate();
+    } catch (err2) {
+      err.textContent = err2.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function handleDeleteTransaction(id) {
+    if (!confirm('Delete this transaction? The wallet balance will be adjusted.')) return;
+    try {
+      await apiDelete('/api/transactions/' + encodeURIComponent(id));
+      toast('Transaction deleted.');
+      await loadAll();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  // -------------------- Chat / AI --------------------
+  function appendChat(text, who = 'bot') {
+    const wrap = document.createElement('div');
+    wrap.className = 'chat-msg chat-msg-' + who;
+    const bubble = document.createElement('div');
+    bubble.className = 'chat-bubble';
+    bubble.innerHTML = text; // caller escapes; parse cards are built with escaped values
+    wrap.appendChild(bubble);
+    $('chat-messages').appendChild(wrap);
+    $('chat-messages').scrollTop = $('chat-messages').scrollHeight;
+    return bubble;
+  }
+
+  function parseCardHtml(p) {
+    const cur = state.currency;
+    const wallet = p.wallet_name || 'Not specified';
+    const amount = p.amount != null ? fmtMoney(p.amount, cur) : 'Not found';
+    const review = p.needs_review
+      ? `<p class="parse-note">Needs review: ${!p.amount ? 'amount could not be read. ' : ''}${!p.wallet_id ? 'wallet not matched. ' : ''}${p.confidence < 0.6 ? 'low confidence.' : ''}</p>`
+      : '';
+    return `
+      <div class="parse-card">
+        <p class="parse-title">Parsed transaction</p>
+        <div class="parse-grid">
+          <div class="parse-field"><span class="parse-label">Type</span><span class="parse-value">${escapeHtml(p.type === 'income' ? 'Income' : 'Expense')}</span></div>
+          <div class="parse-field"><span class="parse-label">Amount</span><span class="parse-value">${escapeHtml(amount)}</span></div>
+          <div class="parse-field"><span class="parse-label">Category</span><span class="parse-value">${escapeHtml(p.category)}</span></div>
+          <div class="parse-field"><span class="parse-label">Wallet</span><span class="parse-value">${escapeHtml(wallet)}</span></div>
+          <div class="parse-field" style="grid-column:1 / -1"><span class="parse-label">Note</span><span class="parse-value">${escapeHtml(p.note || '—')}</span></div>
+          <div class="parse-field" style="grid-column:1 / -1"><span class="parse-label">Date</span><span class="parse-value">${escapeHtml(fmtDateTime(p.occurredAt))}</span></div>
+        </div>
+        ${review}
+        <div class="parse-actions">
+          <button class="btn btn-primary btn-sm parse-save" data-wallet-id="${escapeHtml(p.wallet_id || '')}">Save transaction</button>
+          <button class="btn btn-ghost btn-sm parse-edit">Edit manually</button>
+        </div>
+      </div>
+    `;
+  }
+
+  async function handleChatSend() {
+    const input = $('chat-input');
+    const message = input.value.trim();
+    if (!message) return;
+    appendChat(escapeHtml(message), 'user');
+    input.value = '';
+    const thinking = appendChat('<em>Parsing your message...</em>', 'bot');
+
+    try {
+      const data = await apiPost('/api/ai/parse', { message });
+      const p = data.parsed;
+      state.pendingParse = { ...p, raw_message: message };
+      // replace thinking with result summary + card
+      const note = p.needs_review ? ' <span class="parse-note">(needs review)</span>' : '';
+      thinking.innerHTML = `I read this as: <strong>${escapeHtml(p.type === 'income' ? 'Income' : 'Expense')}</strong> of <strong>${escapeHtml(fmtMoney(p.amount, state.currency))}</strong>${p.amount ? '' : ' (amount missing)'} in <strong>${escapeHtml(p.category)}</strong>${note}`;
+      $('chat-messages').insertAdjacentHTML('beforeend', parseCardHtml(p));
+      // attach handlers
+      const card = $$('.parse-card').pop();
+      if (card) {
+        const saveBtn = card.querySelector('.parse-save');
+        if (saveBtn) saveBtn.addEventListener('click', () => saveParsed(state.pendingParse));
+        const editBtn = card.querySelector('.parse-edit');
+        if (editBtn) editBtn.addEventListener('click', () => {
+          navigateTo('add');
+          // manual form is on same page; fill it
+          fillManualFromParsed(state.pendingParse);
+        });
+      }
+      // enable manual wallet if needed
+      populateTxWalletSelect();
+    } catch (err) {
+      thinking.innerHTML = `<span style="color:#c4584a">${escapeHtml(err.message)}</span>`;
+      appendChat('You can use the manual form on this page instead.');
+      toast(err.message, 'error');
+    }
+  }
+
+  async function saveParsed(p) {
+    if (!p || !p.wallet_id || !p.amount) {
+      toast('This parse needs review. Use "Edit manually" to complete it.', 'error');
+      return;
+    }
+    try {
+      await apiPost('/api/transactions', {
+        type: p.type,
+        amount: p.amount,
+        category: p.category,
+        wallet_id: p.wallet_id,
+        note: p.note,
+        occurred_at: p.occurredAt,
+        source: 'ai',
+        raw_message: p.raw_message,
+      });
+      toast('Expense saved from chat.');
+      state.pendingParse = null;
+      // disable all parse save buttons
+      $$('.parse-save').forEach(b => { b.disabled = true; b.textContent = 'Saved'; });
+      await loadAll();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  function fillManualFromParsed(p) {
+    $('tx-type').value = p.type || 'expense';
+    setManualType(p.type || 'expense');
+    $('tx-amount').value = p.amount || '';
+    $('tx-category').value = p.category || '';
+    $('tx-note').value = p.note || '';
+    $('tx-date').value = toLocalInputValue(p.occurredAt);
+    if (p.wallet_id && state.wallets.some(w => w.id === p.wallet_id)) $('tx-wallet').value = p.wallet_id;
+    $('tx-amount').focus();
+    toast('Parsed values loaded into the manual form.');
+  }
+
+  // -------------------- Settings --------------------
+  function syncCurrencyInputs() {
+    $('setting-currency').value = state.currency;
+  }
+
+  async function saveSettings() {
+    const cur = $('setting-currency').value.trim().toUpperCase() || 'PHP';
+    try {
+      await apiPost('/api/settings', { currency: cur });
+      state.currency = cur;
+      localStorage.setItem('st_currency', cur);
+      toast('Settings saved.');
+      renderDashboard();
+      renderTransactions();
+      renderWalletsPage();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  async function loadSettings() {
+    try {
+      const data = await apiGet('/api/settings');
+      if (data.settings?.currency) {
+        state.currency = data.settings.currency;
+        localStorage.setItem('st_currency', state.currency);
+      }
+      syncCurrencyInputs();
+    } catch { /* non-fatal */ }
+  }
+
+  function exportCsv() {
+    const params = new URLSearchParams();
+    if (state.selectedWalletId) params.set('walletId', state.selectedWalletId);
+    const url = apiBase() + '/api/export.csv' + (params.toString() ? '?' + params.toString() : '');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'transactions.csv';
+    // Need auth: fetch manually then blob
+    fetch(url, { headers: { 'Authorization': 'Bearer ' + state.token } })
+      .then(r => { if (!r.ok) throw new Error('Export failed'); return r.blob(); })
+      .then(blob => {
+        const u = URL.createObjectURL(blob);
+        a.href = u;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(u);
+      })
+      .catch(err => toast(err.message, 'error'));
+  }
+
+  // -------------------- Event wiring --------------------
+  function bindEvents() {
+    $('login-form').addEventListener('submit', handleLoginSubmit);
+    $('logout-btn').addEventListener('click', () => handleLogout(false));
+
+    // Navigation
+    $$('.nav-item[data-page], .mobile-nav-item[data-page]').forEach(btn => {
+      btn.addEventListener('click', () => navigateTo(btn.dataset.page));
+    });
+    $('top-add-btn').addEventListener('click', () => navigateTo('add'));
+    $('view-all-tx-btn').addEventListener('click', () => navigateTo('transactions'));
+
+    // Wallet filter
+    $('global-wallet-filter').addEventListener('change', async (e) => {
+      state.selectedWalletId = e.target.value;
+      localStorage.setItem('st_wallet_filter', state.selectedWalletId);
+      // sync tx filter
+      $('tx-wallet-filter').value = state.selectedWalletId;
+      await Promise.allSettled([loadDashboard(), loadTransactions()]);
+    });
+    $('tx-wallet-filter').addEventListener('change', async (e) => {
+      const v = e.target.value;
+      const params = new URLSearchParams();
+      if (v) params.set('walletId', v);
+      const cf = $('tx-category-filter').value;
+      if (cf) params.set('category', cf);
+      try {
+        const data = await apiGet('/api/transactions?' + params.toString());
+        state.transactions = data.transactions || [];
+        renderTransactions();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+    $('tx-category-filter').addEventListener('change', () => $('tx-wallet-filter').dispatchEvent(new Event('change')));
+
+    // Period toggle
+    $$('.period-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        $$('.period-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.periodDays = parseInt(btn.dataset.days, 10) || 30;
+        await loadDashboard();
+      });
+    });
+
+    // Manual form
+    $$('#tx-type-seg .seg-btn').forEach(b => b.addEventListener('click', () => setManualType(b.dataset.value)));
+    $('manual-form').addEventListener('submit', handleManualSubmit);
+
+    // Chat
+    $('chat-send-btn').addEventListener('click', handleChatSend);
+    $('chat-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        handleChatSend();
+      }
+    });
+    $$('.chat-example').forEach(el => {
+      el.addEventListener('click', () => {
+        $('chat-input').value = el.dataset.msg;
+        $('chat-input').focus();
+      });
+    });
+
+    // Wallets
+    $('add-wallet-btn').addEventListener('click', () => openWalletModal(null));
+    $('wallet-modal-close').addEventListener('click', closeWalletModal);
+    $('wallet-modal-backdrop').addEventListener('click', closeWalletModal);
+    $('wallet-cancel-btn').addEventListener('click', closeWalletModal);
+    $('wallet-form').addEventListener('submit', handleWalletSubmit);
+    $('wallets-grid').addEventListener('click', (e) => {
+      const editBtn = e.target.closest('.btn-edit-wallet');
+      const delBtn = e.target.closest('.btn-delete-wallet');
+      if (editBtn) {
+        const w = state.wallets.find(x => x.id === editBtn.dataset.id);
+        if (w) openWalletModal(w);
+      } else if (delBtn) {
+        handleDeleteWallet(delBtn.dataset.id);
+      }
+    });
+
+    // Transactions delete (table + mobile)
+    $('page-transactions').addEventListener('click', (e) => {
+      const btn = e.target.closest('.btn-delete-tx');
+      if (btn) handleDeleteTransaction(btn.dataset.id);
+    });
+
+    // Settings
+    $('save-settings-btn').addEventListener('click', saveSettings);
+    $('export-btn').addEventListener('click', exportCsv);
+    $('refresh-btn').addEventListener('click', async () => {
+      await loadSettings();
+      await loadAll();
+      toast('Data refreshed.');
+    });
+
+    // Escape closes modal
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !$('wallet-modal').classList.contains('hidden')) closeWalletModal();
+    });
+  }
+
+  // -------------------- Init --------------------
+  async function init() {
+    bindEvents();
+    setDefaultTxDate();
+    syncCurrencyInputs();
+
+    // Register service worker for PWA
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('SW registration failed', err));
+      });
+    }
+
+    if (state.token && apiBase() && !apiBase().includes('REPLACE')) {
+      await bootApp();
+      await loadSettings();
+    } else {
+      $('login-screen').classList.remove('hidden');
+      $('app').classList.add('hidden');
+      if (!window.API_BASE_URL || window.API_BASE_URL.includes('localhost')) {
+        setFooterStatus('Configure web/config.js with your Worker URL.');
+      }
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();

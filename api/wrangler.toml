@@ -1,0 +1,20 @@
+name = "spending-tracker-api"
+main = "src/index.js"
+compatibility_date = "2024-12-01"
+
+# After running: npx wrangler d1 create spending-tracker-db
+# replace database_id with the real id.
+[[d1_databases]]
+binding = "DB"
+database_name = "spending-tracker-db"
+database_id = "81724f5d-c8af-4234-89ea-47fcc14854de"
+migrations_dir = "migrations"
+
+[vars]
+# Comma-separated origins allowed to call the API (your GitHub Pages URL).
+# Example: "https://<user>.github.io,http://localhost:5173"
+ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+# Default AI provider: "groq" or "gemini" (can also be set as a secret)
+AI_PROVIDER = "groq"
+# Groq model (free tier)
+AI_MODEL = "llama-3.1-8b-instant"
