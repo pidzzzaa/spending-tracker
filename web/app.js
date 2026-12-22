@@ -286,6 +286,8 @@
     const meta = PAGE_META[page] || PAGE_META.dashboard;
     $('page-title').textContent = meta.title;
     $('page-eyebrow').textContent = meta.eyebrow;
+    const filterWrap = $('global-wallet-filter-wrap');
+    if (filterWrap) filterWrap.classList.toggle('hidden', !['dashboard', 'transactions'].includes(page));
     // page-specific refreshes
     if (page === 'transactions') loadTransactions().catch(console.error);
     if (page === 'dashboard') loadDashboard().catch(console.error);
