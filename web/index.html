@@ -77,6 +77,10 @@
           <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 2"/><path d="M12 9v6m-2.5-3.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           <span>Savings</span>
         </button>
+        <button class="nav-item" data-page="financing">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M4 8h13l-3-3m3 3-3 3M20 16H7l3-3m-3 3 3 3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Financing</span>
+        </button>
         <button class="nav-item" data-page="settings">
           <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-1.9 1.9-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5v.2h-2.7v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1-1.9-1.9.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H4v-2.7h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1 1.9-1.9.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V4h2.7v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1 1.9 1.9-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H20v2.7h-.2a1.6 1.6 0 0 0-1.5 1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
           <span>Settings</span>
@@ -401,6 +405,27 @@
           </div>
         </section>
 
+        <!-- FINANCING -->
+        <section id="page-financing" class="page">
+          <div class="finance-summary" id="finance-summary"></div>
+          <div class="panel">
+            <div class="panel-head panel-head-wrap">
+              <div class="segmented" id="finance-kind-seg">
+                <button type="button" class="seg-btn active" data-finance-kind="lending">Lending</button>
+                <button type="button" class="seg-btn" data-finance-kind="debt">Debt</button>
+              </div>
+              <button class="btn btn-primary btn-sm" id="add-finance-btn">
+                <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                <span id="add-finance-label">Record lending</span>
+              </button>
+            </div>
+            <p class="settings-desc finance-note">Wallet is optional on every entry and repayment — choose "No wallet" to keep wallet balances untouched. These entries don't count as spending.</p>
+            <div class="finance-grid" id="finance-grid">
+              <p class="empty-hint">No lending or debt records yet.</p>
+            </div>
+          </div>
+        </section>
+
         <!-- SETTINGS -->
         <section id="page-settings" class="page">
           <div class="panel panel-settings">
@@ -507,6 +532,10 @@
       <button class="mobile-nav-item" data-page="savings">
         <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 2"/><path d="M12 9v6m-2.5-3.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         <span>Savings</span>
+      </button>
+      <button class="mobile-nav-item" data-page="financing">
+        <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><path d="M4 8h13l-3-3m3 3-3 3M20 16H7l3-3m-3 3 3 3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Finance</span>
       </button>
       <button class="mobile-nav-item" data-page="settings">
         <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-1.9 1.9-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5v.2h-2.7v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1-1.9-1.9.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H4v-2.7h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1 1.9-1.9.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V4h2.7v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1 1.9 1.9-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H20v2.7h-.2a1.6 1.6 0 0 0-1.5 1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
@@ -624,6 +653,99 @@
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" id="contrib-cancel-btn">Cancel</button>
           <button type="submit" class="btn btn-primary" id="contrib-save-btn">Add money</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Financing record modal -->
+  <div id="fin-record-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fin-record-modal-title">
+    <div class="modal-backdrop" id="fin-record-modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="fin-record-modal-title">Record lending</h3>
+        <button class="icon-btn" id="fin-record-modal-close" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <form id="fin-record-form" class="modal-body">
+        <input type="hidden" id="fin-record-id" />
+        <div class="form-row">
+          <label class="field-label" for="fin-kind">Type</label>
+          <div class="segmented" id="fin-kind-seg-modal">
+            <button type="button" class="seg-btn active" data-value="lending">Lending (they owe me)</button>
+            <button type="button" class="seg-btn" data-value="debt">Debt (I owe them)</button>
+          </div>
+          <input type="hidden" id="fin-kind" value="lending" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="fin-person">Person</label>
+          <input id="fin-person" type="text" class="input" placeholder="e.g. Alex" required />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="fin-amount">Amount</label>
+          <input id="fin-amount" type="number" step="0.01" min="0.01" class="input" placeholder="500" required />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="fin-wallet">Wallet (optional)</label>
+          <select id="fin-wallet" class="select"></select>
+          <p class="field-hint" id="fin-wallet-hint">Choose "No wallet" if this didn't come from a tracked wallet.</p>
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="fin-date">Date</label>
+          <input id="fin-date" type="date" class="input" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="fin-due-date">Due date (optional)</label>
+          <input id="fin-due-date" type="date" class="input" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="fin-note">Note (optional)</label>
+          <input id="fin-note" type="text" class="input" placeholder="e.g. Lunch money" />
+        </div>
+        <p id="fin-error" class="form-error"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="fin-cancel-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="fin-save-btn">Save record</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Financing payment modal -->
+  <div id="fin-payment-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fin-payment-modal-title">
+    <div class="modal-backdrop" id="fin-payment-modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="fin-payment-modal-title">Add payment</h3>
+        <button class="icon-btn" id="fin-payment-modal-close" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <form id="fin-payment-form" class="modal-body">
+        <input type="hidden" id="fin-payment-record-id" />
+        <p id="fin-payment-summary" class="settings-desc"></p>
+        <div class="form-row">
+          <label class="field-label" for="fin-pay-amount">Amount</label>
+          <input id="fin-pay-amount" type="number" step="0.01" min="0.01" class="input" placeholder="0.00" required />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="fin-pay-wallet">Wallet (optional)</label>
+          <select id="fin-pay-wallet" class="select"></select>
+          <p class="field-hint" id="fin-pay-wallet-hint">Choose "No wallet" if no wallet balance should change.</p>
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="fin-pay-date">Date</label>
+          <input id="fin-pay-date" type="date" class="input" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="fin-pay-note">Note (optional)</label>
+          <input id="fin-pay-note" type="text" class="input" placeholder="e.g. Partial payment" />
+        </div>
+        <p id="fin-pay-error" class="form-error"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="fin-pay-cancel-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="fin-pay-save-btn">Save payment</button>
         </div>
       </form>
     </div>

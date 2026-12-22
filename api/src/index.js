@@ -91,6 +91,24 @@ export default {
         if (request.method === 'DELETE') return await deleteSavingsGoal(id, env, cors);
       }
 
+      // Financing (lending & debt)
+      if (path === '/api/financing' && request.method === 'GET') return await listFinancing(env, cors);
+      if (path === '/api/financing' && request.method === 'POST') return await createFinancing(request, env, cors);
+      const finPayDeleteMatch = path.match(/^\/api\/financing\/payments\/([^/]+)$/);
+      if (finPayDeleteMatch && request.method === 'DELETE') {
+        return await deleteFinancingPayment(finPayDeleteMatch[1], env, cors);
+      }
+      const finPayCreateMatch = path.match(/^\/api\/financing\/([^/]+)\/payments$/);
+      if (finPayCreateMatch && request.method === 'POST') {
+        return await createFinancingPayment(finPayCreateMatch[1], request, env, cors);
+      }
+      const finMatch = path.match(/^\/api\/financing\/([^/]+)$/);
+      if (finMatch) {
+        if (request.method === 'GET') return await getFinancingRecord(finMatch[1], env, cors);
+        if (request.method === 'PATCH') return await updateFinancing(finMatch[1], request, env, cors);
+        if (request.method === 'DELETE') return await deleteFinancing(finMatch[1], env, cors);
+      }
+
       return json({ error: 'Not found' }, 404, cors);
     } catch (err) {
       console.error(err);
@@ -607,7 +625,8 @@ async function importCsv(request, env, cors) {
       `SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END), 0) AS delta
        FROM transactions WHERE wallet_id = ?`
     ).bind(wallet.id).first();
-    const balance = num(wallet.starting_balance, 0) + num(sums?.delta, 0);
+    const finDelta = await financingWalletDelta(env, wallet.id);
+    const balance = num(wallet.starting_balance, 0) + num(sums?.delta, 0) + finDelta;
     await env.DB.prepare(`UPDATE wallets SET current_balance = ? WHERE id = ?`).bind(balance, wallet.id).run();
   }
 
@@ -1131,5 +1150,236 @@ async function deleteSavingsContribution(id, env, cors) {
   }
   await env.DB.batch(statements);
   await recalcGoal(env, c.goal_id);
+  return json({ ok: true }, 200, cors);
+}
+
+/* -------------------- Financing (lending & debt) -------------------- */
+// A lending record means money left your wallet (negative wallet effect);
+// a debt record means money entered your wallet (positive wallet effect).
+// Repayments move in the opposite direction. Setting wallet_id to null
+// means no wallet balance is touched.
+function recordWalletDelta(kind, amount) {
+  return (kind === 'lending' ? -1 : 1) * num(amount, 0);
+}
+
+function paymentWalletDelta(kind, amount) {
+  return -recordWalletDelta(kind, amount);
+}
+
+async function getWalletById(env, id) {
+  if (!id) return null;
+  return await env.DB.prepare(`SELECT * FROM wallets WHERE id = ?`).bind(id).first();
+}
+
+async function walletUpdateStmt(env, walletId, delta) {
+  if (!walletId || !delta) return null;
+  const w = await getWalletById(env, walletId);
+  if (!w) return null;
+  return env.DB.prepare(`UPDATE wallets SET current_balance = ? WHERE id = ?`)
+    .bind(num(w.current_balance, 0) + delta, walletId);
+}
+
+async function walletUpdateStmts(env, pairs) {
+  const totals = new Map();
+  for (const [walletId, delta] of pairs) {
+    if (!walletId || !delta) continue;
+    totals.set(walletId, (totals.get(walletId) || 0) + delta);
+  }
+  const stmts = [];
+  for (const [walletId, delta] of totals) {
+    const stmt = await walletUpdateStmt(env, walletId, delta);
+    if (stmt) stmts.push(stmt);
+  }
+  return stmts;
+}
+
+async function financingWalletDelta(env, walletId) {
+  try {
+    const rec = await env.DB.prepare(
+      `SELECT COALESCE(SUM(CASE WHEN kind='lending' THEN -amount ELSE amount END), 0) AS delta
+       FROM financing_records WHERE wallet_id = ?`
+    ).bind(walletId).first();
+    const pay = await env.DB.prepare(
+      `SELECT COALESCE(SUM(CASE WHEN r.kind='lending' THEN p.amount ELSE -p.amount END), 0) AS delta
+       FROM financing_payments p JOIN financing_records r ON r.id = p.record_id
+       WHERE p.wallet_id = ?`
+    ).bind(walletId).first();
+    return num(rec?.delta, 0) + num(pay?.delta, 0);
+  } catch {
+    return 0;
+  }
+}
+
+async function getFinancingRecord(id, env, cors) {
+  const r = await env.DB.prepare(
+    `SELECT r.*, w.name as wallet_name FROM financing_records r LEFT JOIN wallets w ON w.id = r.wallet_id WHERE r.id = ?`
+  ).bind(id).first();
+  if (!r) return json({ error: 'Financing record not found' }, 404, cors);
+  return json({ record: r }, 200, cors);
+}
+
+async function listFinancing(env, cors) {
+  const [{ results: records }, { results: payments }] = await Promise.all([
+    env.DB.prepare(
+      `SELECT r.*, w.name as wallet_name FROM financing_records r
+       LEFT JOIN wallets w ON w.id = r.wallet_id
+       ORDER BY r.created_at DESC, r.occurred_at DESC`
+    ).all(),
+    env.DB.prepare(
+      `SELECT p.*, w.name as wallet_name FROM financing_payments p
+       LEFT JOIN wallets w ON w.id = p.wallet_id
+       ORDER BY p.occurred_at DESC, p.created_at DESC`
+    ).all(),
+  ]);
+  return json({ records, payments }, 200, cors);
+}
+
+async function resolveFinancingWallet(env, value) {
+  const walletId = value ? String(value) : null;
+  if (walletId && !(await getWalletById(env, walletId))) {
+    return { error: 'Wallet not found' };
+  }
+  return { walletId };
+}
+
+async function createFinancing(request, env, cors) {
+  const body = await readJson(request);
+  const kind = body.kind === 'debt' ? 'debt' : 'lending';
+  const person = sanitizeText(body.person, 100);
+  if (!person) return json({ error: 'Person name is required' }, 400, cors);
+  const amount = Math.abs(num(body.amount, NaN));
+  if (!Number.isFinite(amount) || amount <= 0) return json({ error: 'amount must be a positive number' }, 400, cors);
+
+  const { walletId, error } = await resolveFinancingWallet(env, body.wallet_id);
+  if (error) return json({ error }, 404, cors);
+
+  const curRow = await env.DB.prepare(`SELECT value FROM settings WHERE key='currency'`).first();
+  const currency = sanitizeText(body.currency || curRow?.value || 'PHP', 10).toUpperCase() || 'PHP';
+  const note = sanitizeText(body.note || '', 300);
+  const occurred_at = normalizeDate(body.occurred_at);
+  const due_date = body.due_date ? sanitizeText(body.due_date, 10) : null;
+  const id = uid();
+  const created_at = nowIso();
+
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO financing_records (id, kind, person, amount, settled_amount, wallet_id, currency, note, occurred_at, due_date, created_at)
+       VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, kind, person, amount, walletId, currency, note, occurred_at, due_date, created_at),
+  ];
+  const u = await walletUpdateStmt(env, walletId, recordWalletDelta(kind, amount));
+  if (u) statements.push(u);
+  await env.DB.batch(statements);
+
+  const record = await env.DB.prepare(
+    `SELECT r.*, w.name as wallet_name FROM financing_records r LEFT JOIN wallets w ON w.id = r.wallet_id WHERE r.id = ?`
+  ).bind(id).first();
+  return json({ record }, 201, cors);
+}
+
+async function updateFinancing(id, request, env, cors) {
+  const old = await env.DB.prepare(`SELECT * FROM financing_records WHERE id = ?`).bind(id).first();
+  if (!old) return json({ error: 'Financing record not found' }, 404, cors);
+  const body = await readJson(request);
+
+  const person = body.person !== undefined ? sanitizeText(body.person, 100) : old.person;
+  if (!person) return json({ error: 'Person name is required' }, 400, cors);
+  const amount = body.amount !== undefined ? Math.abs(num(body.amount, NaN)) : num(old.amount, NaN);
+  if (!Number.isFinite(amount) || amount <= 0) return json({ error: 'amount must be a positive number' }, 400, cors);
+  if (amount + 0.005 < num(old.settled_amount, 0)) {
+    return json({ error: 'Amount cannot be less than already repaid' }, 400, cors);
+  }
+  let walletId = old.wallet_id;
+  if (body.wallet_id !== undefined) {
+    const resolved = await resolveFinancingWallet(env, body.wallet_id);
+    if (resolved.error) return json({ error: resolved.error }, 404, cors);
+    walletId = resolved.walletId;
+  }
+  const note = body.note !== undefined ? sanitizeText(body.note, 300) : old.note;
+  const due_date = body.due_date !== undefined ? (body.due_date ? sanitizeText(body.due_date, 10) : null) : old.due_date;
+
+  const statements = [
+    env.DB.prepare(
+      `UPDATE financing_records SET person=?, amount=?, wallet_id=?, note=?, due_date=? WHERE id=?`
+    ).bind(person, amount, walletId, note, due_date, id),
+  ];
+  // Reverse old wallet effect, apply new one
+  const updates = await walletUpdateStmts(env, [
+    [old.wallet_id, -recordWalletDelta(old.kind, old.amount)],
+    [walletId, recordWalletDelta(old.kind, amount)],
+  ]);
+  statements.push(...updates);
+  await env.DB.batch(statements);
+
+  const record = await env.DB.prepare(
+    `SELECT r.*, w.name as wallet_name FROM financing_records r LEFT JOIN wallets w ON w.id = r.wallet_id WHERE r.id = ?`
+  ).bind(id).first();
+  return json({ record }, 200, cors);
+}
+
+async function deleteFinancing(id, env, cors) {
+  const r = await env.DB.prepare(`SELECT * FROM financing_records WHERE id = ?`).bind(id).first();
+  if (!r) return json({ error: 'Financing record not found' }, 404, cors);
+  const { results: payments } = await env.DB.prepare(`SELECT * FROM financing_payments WHERE record_id = ?`).bind(id).all();
+
+  const pairs = [[r.wallet_id, -recordWalletDelta(r.kind, r.amount)]];
+  for (const p of payments) pairs.push([p.wallet_id, recordWalletDelta(r.kind, p.amount)]);
+  const statements = [
+    env.DB.prepare(`DELETE FROM financing_payments WHERE record_id = ?`).bind(id),
+    env.DB.prepare(`DELETE FROM financing_records WHERE id = ?`).bind(id),
+    ...(await walletUpdateStmts(env, pairs)),
+  ];
+  await env.DB.batch(statements);
+  return json({ ok: true }, 200, cors);
+}
+
+async function createFinancingPayment(recordId, request, env, cors) {
+  const r = await env.DB.prepare(`SELECT * FROM financing_records WHERE id = ?`).bind(recordId).first();
+  if (!r) return json({ error: 'Financing record not found' }, 404, cors);
+  const body = await readJson(request);
+  const amount = Math.abs(num(body.amount, NaN));
+  if (!Number.isFinite(amount) || amount <= 0) return json({ error: 'amount must be a positive number' }, 400, cors);
+  const remaining = num(r.amount, 0) - num(r.settled_amount, 0);
+  if (amount > remaining + 0.005) return json({ error: 'Payment exceeds remaining balance' }, 400, cors);
+
+  const { walletId, error } = await resolveFinancingWallet(env, body.wallet_id);
+  if (error) return json({ error }, 404, cors);
+
+  const note = sanitizeText(body.note || '', 300);
+  const occurred_at = normalizeDate(body.occurred_at);
+  const id = uid();
+  const created_at = nowIso();
+
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO financing_payments (id, record_id, amount, wallet_id, note, occurred_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, recordId, amount, walletId, note, occurred_at, created_at),
+    env.DB.prepare(`UPDATE financing_records SET settled_amount = settled_amount + ? WHERE id = ?`).bind(amount, recordId),
+  ];
+  const u = await walletUpdateStmt(env, walletId, paymentWalletDelta(r.kind, amount));
+  if (u) statements.push(u);
+  await env.DB.batch(statements);
+
+  const payment = await env.DB.prepare(
+    `SELECT p.*, w.name as wallet_name FROM financing_payments p LEFT JOIN wallets w ON w.id = p.wallet_id WHERE p.id = ?`
+  ).bind(id).first();
+  const record = await env.DB.prepare(`SELECT * FROM financing_records WHERE id = ?`).bind(recordId).first();
+  return json({ payment, record }, 201, cors);
+}
+
+async function deleteFinancingPayment(id, env, cors) {
+  const p = await env.DB.prepare(`SELECT * FROM financing_payments WHERE id = ?`).bind(id).first();
+  if (!p) return json({ error: 'Payment not found' }, 404, cors);
+  const r = await env.DB.prepare(`SELECT * FROM financing_records WHERE id = ?`).bind(p.record_id).first();
+  if (!r) return json({ error: 'Financing record not found' }, 404, cors);
+
+  const statements = [
+    env.DB.prepare(`DELETE FROM financing_payments WHERE id = ?`).bind(id),
+    env.DB.prepare(`UPDATE financing_records SET settled_amount = MAX(0, settled_amount - ?) WHERE id = ?`).bind(p.amount, p.record_id),
+  ];
+  const u = await walletUpdateStmt(env, p.wallet_id, -paymentWalletDelta(r.kind, p.amount));
+  if (u) statements.push(u);
+  await env.DB.batch(statements);
   return json({ ok: true }, 200, cors);
 }

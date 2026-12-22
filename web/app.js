@@ -19,6 +19,8 @@
     themePref: localStorage.getItem('st_theme') || 'system',
     goals: [],
     categories: [],
+    financing: { records: [], payments: [] },
+    financingKind: 'lending',
     walletDetailId: '',
     walletDetailTransactions: [],
   };
@@ -212,7 +214,7 @@
   async function loadAll() {
     setFooterStatus('Syncing...');
     try {
-      await Promise.all([loadWallets(), loadCategories(), loadDashboard(), loadTransactions(), loadSavings()]);
+      await Promise.all([loadWallets(), loadCategories(), loadDashboard(), loadTransactions(), loadSavings(), loadFinancing()]);
       setFooterStatus('Synced with your database.');
     } catch (err) {
       console.error(err);
@@ -272,6 +274,7 @@
     wallets: { title: 'Wallets', eyebrow: 'Accounts' },
     'wallet-detail': { title: 'Wallet details', eyebrow: 'Wallet' },
     savings: { title: 'Savings', eyebrow: 'Goals' },
+    financing: { title: 'Financing', eyebrow: 'Lending & debt' },
     settings: { title: 'Settings', eyebrow: 'Preferences' },
   };
 
@@ -1325,6 +1328,248 @@
     toast('Parsed values loaded into the manual form.');
   }
 
+  // -------------------- Financing --------------------
+  async function loadFinancing() {
+    const data = await apiGet('/api/financing');
+    state.financing = { records: data.records || [], payments: data.payments || [] };
+    renderFinancing();
+  }
+
+  function populateFinanceWalletSelect(id, preferred) {
+    const sel = $(id);
+    if (!sel) return;
+    sel.innerHTML = '<option value="">No wallet (no balance change)</option>' +
+      state.wallets.map(w => `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)} (${escapeHtml(w.currency || state.currency)})</option>`).join('');
+    sel.value = (preferred && state.wallets.some(w => w.id === preferred)) ? preferred : '';
+  }
+
+  function renderFinancing() {
+    const records = state.financing.records || [];
+    const payments = state.financing.payments || [];
+    const remainingOf = (r) => Math.max(0, num(r.amount, 0) - num(r.settled_amount, 0));
+    const lent = records.filter(r => r.kind === 'lending').reduce((s, r) => s + remainingOf(r), 0);
+    const owed = records.filter(r => r.kind === 'debt').reduce((s, r) => s + remainingOf(r), 0);
+    const openCount = records.filter(r => remainingOf(r) > 0.005).length;
+
+    const summary = $('finance-summary');
+    if (summary) {
+      summary.innerHTML = `
+        <div class="finance-summary-card">
+          <p class="finance-summary-label">Lent to others</p>
+          <p class="finance-summary-value">${escapeHtml(fmtMoney(lent, state.currency))}</p>
+          <p class="finance-summary-sub">Outstanding receivables</p>
+        </div>
+        <div class="finance-summary-card">
+          <p class="finance-summary-label">You owe</p>
+          <p class="finance-summary-value">${escapeHtml(fmtMoney(owed, state.currency))}</p>
+          <p class="finance-summary-sub">${openCount} open record${openCount === 1 ? '' : 's'}</p>
+        </div>
+      `;
+    }
+
+    $$('#finance-kind-seg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.financeKind === state.financingKind));
+    const label = $('add-finance-label');
+    if (label) label.textContent = state.financingKind === 'lending' ? 'Record lending' : 'Record debt';
+
+    const grid = $('finance-grid');
+    if (!grid) return;
+    const list = records.filter(r => r.kind === state.financingKind);
+    if (!list.length) {
+      grid.innerHTML = `<p class="empty-hint">No ${state.financingKind === 'lending' ? 'lending' : 'debt'} records yet.</p>`;
+      return;
+    }
+
+    grid.innerHTML = list.map(r => {
+      const cur = r.currency || state.currency;
+      const remaining = remainingOf(r);
+      const settled = num(r.settled_amount, 0);
+      const pct = num(r.amount, 0) > 0 ? Math.min(100, Math.max(0, (settled / num(r.amount, 0)) * 100)) : 0;
+      const done = remaining <= 0.005;
+      const recPayments = payments.filter(p => p.record_id === r.id)
+        .sort((a, b) => String(b.occurred_at || '').localeCompare(String(a.occurred_at || '')));
+      const shown = recPayments.slice(0, 5);
+      const payRows = shown.map(p => `
+        <div class="finance-payment-row">
+          <span>${escapeHtml(fmtDate(p.occurred_at))}${p.wallet_name ? ' · ' + escapeHtml(p.wallet_name) : ' · No wallet'}${p.note ? ' · ' + escapeHtml(p.note) : ''}</span>
+          <span class="finance-payment-amount">${escapeHtml(fmtMoney(p.amount, cur))}
+            <button type="button" class="icon-btn btn-delete-fin-pay" data-id="${escapeHtml(p.id)}" title="Delete payment" aria-label="Delete payment">
+              <svg viewBox="0 0 24 24" fill="none" width="13" height="13"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+          </span>
+        </div>
+      `).join('');
+
+      return `
+        <div class="finance-card">
+          <div class="finance-card-top">
+            <div>
+              <p class="finance-person">${escapeHtml(r.person)}</p>
+              <p class="finance-meta">${escapeHtml(fmtDate(r.occurred_at))} · ${escapeHtml(r.wallet_name || 'No wallet')}</p>
+            </div>
+            <span class="finance-badge${done ? ' finance-badge-settled' : ''}">${done ? 'Settled' : 'Open'}</span>
+          </div>
+          <div>
+            <p class="finance-remaining-label">Remaining</p>
+            <p class="finance-remaining">${escapeHtml(fmtMoney(remaining, cur))}</p>
+            <p class="finance-meta">Original ${escapeHtml(fmtMoney(r.amount, cur))} · Paid ${escapeHtml(fmtMoney(settled, cur))}${r.due_date ? ' · Due ' + escapeHtml(fmtDate(r.due_date)) : ''}</p>
+          </div>
+          <div class="finance-progress-track" aria-hidden="true"><div class="finance-progress-fill" style="width:${pct.toFixed(1)}%"></div></div>
+          ${r.note ? `<p class="settings-desc">${escapeHtml(r.note)}</p>` : ''}
+          <div class="finance-card-foot">
+            ${done ? '' : `<button type="button" class="btn btn-primary btn-sm btn-fin-pay" data-id="${escapeHtml(r.id)}">${state.financingKind === 'lending' ? 'Received payment' : 'Make payment'}</button>`}
+            <button type="button" class="btn btn-ghost btn-sm btn-fin-edit" data-id="${escapeHtml(r.id)}">Edit</button>
+            <button type="button" class="btn btn-ghost btn-sm btn-fin-del" data-id="${escapeHtml(r.id)}">Delete</button>
+          </div>
+          ${recPayments.length ? `
+            <div class="finance-payments">
+              <p class="finance-payments-title">Payments (${recPayments.length})</p>
+              ${payRows}
+              ${recPayments.length > shown.length ? `<p class="finance-meta">+${recPayments.length - shown.length} earlier</p>` : ''}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }).join('');
+  }
+
+  function setFinModalKind(kind) {
+    $('fin-kind').value = kind;
+    $$('#fin-kind-seg-modal .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.value === kind));
+    const hint = $('fin-wallet-hint');
+    if (hint) {
+      hint.textContent = kind === 'lending'
+        ? 'If a wallet is chosen, this amount will be deducted from it.'
+        : 'If a wallet is chosen, this amount will be added to it.';
+    }
+    const title = $('fin-record-modal-title');
+    if (title && !$('fin-record-id').value) title.textContent = kind === 'lending' ? 'Record lending' : 'Record debt';
+  }
+
+  function openFinRecordModal(record, defaultKind) {
+    $('fin-error').textContent = '';
+    const kind = record ? record.kind : (defaultKind || state.financingKind);
+    $('fin-record-id').value = record ? record.id : '';
+    $('fin-person').value = record ? record.person : '';
+    $('fin-amount').value = record ? record.amount : '';
+    $('fin-date').value = record ? String(record.occurred_at || '').slice(0, 10) : dateInputValue(new Date());
+    $('fin-due-date').value = record && record.due_date ? String(record.due_date).slice(0, 10) : '';
+    $('fin-note').value = record ? (record.note || '') : '';
+    populateFinanceWalletSelect('fin-wallet', record ? record.wallet_id : '');
+    setFinModalKind(kind);
+    const title = $('fin-record-modal-title');
+    if (title) title.textContent = record ? 'Edit financing record' : (kind === 'lending' ? 'Record lending' : 'Record debt');
+    $('fin-record-modal').classList.remove('hidden');
+  }
+
+  async function handleFinRecordSubmit(e) {
+    e.preventDefault();
+    const err = $('fin-error');
+    err.textContent = '';
+    const id = $('fin-record-id').value;
+    const kind = $('fin-kind').value;
+    const amount = Number($('fin-amount').value);
+    const wallet_id = $('fin-wallet').value || null;
+    const dateVal = $('fin-date').value;
+    const body = {
+      person: $('fin-person').value.trim(),
+      amount,
+      wallet_id,
+      due_date: $('fin-due-date').value || null,
+      note: $('fin-note').value.trim(),
+    };
+    if (!body.person) { err.textContent = 'Person name is required.'; return; }
+    if (!Number.isFinite(amount) || amount <= 0) { err.textContent = 'Enter a positive amount.'; return; }
+    if (!id) body.kind = kind;
+
+    const btn = $('fin-save-btn');
+    btn.disabled = true;
+    try {
+      if (id) await apiPatch('/api/financing/' + encodeURIComponent(id), body);
+      else {
+        body.occurred_at = dateVal ? new Date(dateVal + 'T12:00:00').toISOString() : undefined;
+        body.currency = state.currency;
+        await apiPost('/api/financing', body);
+      }
+      closeModal('fin-record-modal');
+      await loadAll();
+      toast(id ? 'Financing record updated.' : (kind === 'lending' ? 'Lending recorded.' : 'Debt recorded.'));
+    } catch (e2) {
+      err.textContent = e2.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function openFinPaymentModal(recordId) {
+    const r = (state.financing.records || []).find(x => x.id === recordId);
+    if (!r) return;
+    const remaining = Math.max(0, num(r.amount, 0) - num(r.settled_amount, 0));
+    $('fin-pay-error').textContent = '';
+    $('fin-payment-record-id').value = recordId;
+    $('fin-payment-summary').textContent = `${r.person} · Remaining ${fmtMoney(remaining, r.currency || state.currency)}`;
+    $('fin-pay-amount').value = remaining > 0 ? remaining.toFixed(2) : '';
+    populateFinanceWalletSelect('fin-pay-wallet', r.wallet_id || '');
+    $('fin-pay-date').value = dateInputValue(new Date());
+    $('fin-pay-note').value = '';
+    const hint = $('fin-pay-wallet-hint');
+    if (hint) {
+      hint.textContent = r.kind === 'lending'
+        ? 'If a wallet is chosen, the repayment is added to it.'
+        : 'If a wallet is chosen, the payment is deducted from it.';
+    }
+    $('fin-payment-modal-title').textContent = r.kind === 'lending' ? 'Record received payment' : 'Record debt payment';
+    $('fin-payment-modal').classList.remove('hidden');
+  }
+
+  async function handleFinPaymentSubmit(e) {
+    e.preventDefault();
+    const err = $('fin-pay-error');
+    err.textContent = '';
+    const recordId = $('fin-payment-record-id').value;
+    const amount = Number($('fin-pay-amount').value);
+    if (!Number.isFinite(amount) || amount <= 0) { err.textContent = 'Enter a positive amount.'; return; }
+    const dateVal = $('fin-pay-date').value;
+    const btn = $('fin-pay-save-btn');
+    btn.disabled = true;
+    try {
+      await apiPost('/api/financing/' + encodeURIComponent(recordId) + '/payments', {
+        amount,
+        wallet_id: $('fin-pay-wallet').value || null,
+        note: $('fin-pay-note').value.trim(),
+        occurred_at: dateVal ? new Date(dateVal + 'T12:00:00').toISOString() : undefined,
+      });
+      closeModal('fin-payment-modal');
+      await loadAll();
+      toast('Payment saved.');
+    } catch (e2) {
+      err.textContent = e2.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function handleDeleteFinRecord(id) {
+    if (!confirm('Delete this financing record and all its payments? Related wallet balances will be restored.')) return;
+    try {
+      await apiDelete('/api/financing/' + encodeURIComponent(id));
+      await loadAll();
+      toast('Financing record deleted.');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
+  async function handleDeleteFinPayment(id) {
+    if (!confirm('Delete this payment? Related wallet balance will be reversed.')) return;
+    try {
+      await apiDelete('/api/financing/payments/' + encodeURIComponent(id));
+      await loadAll();
+      toast('Payment deleted.');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
   // -------------------- Settings --------------------
   function syncCurrencyInputs() {
     $('setting-currency').value = state.currency;
@@ -1552,6 +1797,38 @@
     $('contrib-cancel-btn').addEventListener('click', () => closeModal('contrib-modal'));
     $('contrib-form').addEventListener('submit', handleContribSubmit);
 
+    // Financing
+    $$('#finance-kind-seg .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.financingKind = btn.dataset.financeKind;
+        renderFinancing();
+      });
+    });
+    $('add-finance-btn').addEventListener('click', () => openFinRecordModal(null, state.financingKind));
+    $$('#fin-kind-seg-modal .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => setFinModalKind(btn.dataset.value));
+    });
+    $('fin-record-form').addEventListener('submit', handleFinRecordSubmit);
+    $('fin-record-modal-close').addEventListener('click', () => closeModal('fin-record-modal'));
+    $('fin-record-modal-backdrop').addEventListener('click', () => closeModal('fin-record-modal'));
+    $('fin-cancel-btn').addEventListener('click', () => closeModal('fin-record-modal'));
+    $('fin-payment-form').addEventListener('submit', handleFinPaymentSubmit);
+    $('fin-payment-modal-close').addEventListener('click', () => closeModal('fin-payment-modal'));
+    $('fin-payment-modal-backdrop').addEventListener('click', () => closeModal('fin-payment-modal'));
+    $('fin-pay-cancel-btn').addEventListener('click', () => closeModal('fin-payment-modal'));
+    $('finance-grid').addEventListener('click', (e) => {
+      const pay = e.target.closest('.btn-fin-pay');
+      const edit = e.target.closest('.btn-fin-edit');
+      const del = e.target.closest('.btn-fin-del');
+      const delPay = e.target.closest('.btn-delete-fin-pay');
+      if (pay) openFinPaymentModal(pay.dataset.id);
+      else if (edit) {
+        const r = state.financing.records.find(x => x.id === edit.dataset.id);
+        if (r) openFinRecordModal(r);
+      } else if (del) handleDeleteFinRecord(del.dataset.id);
+      else if (delPay) handleDeleteFinPayment(delPay.dataset.id);
+    });
+
     // Settings
     $$('#theme-seg .seg-btn').forEach(btn => {
       btn.addEventListener('click', () => setTheme(btn.dataset.themeValue));
@@ -1579,6 +1856,8 @@
         if (!$('wallet-modal').classList.contains('hidden')) closeWalletModal();
         if (!$('goal-modal').classList.contains('hidden')) closeModal('goal-modal');
         if (!$('contrib-modal').classList.contains('hidden')) closeModal('contrib-modal');
+        if (!$('fin-record-modal').classList.contains('hidden')) closeModal('fin-record-modal');
+        if (!$('fin-payment-modal').classList.contains('hidden')) closeModal('fin-payment-modal');
       }
     });
   }
