@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spending-tracker-v1';
+const CACHE_NAME = 'spending-tracker-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -7,7 +7,10 @@ const APP_SHELL = [
   './config.js',
   './manifest.webmanifest',
   './icons/icon-192.svg',
-  './icons/icon-512.svg'
+  './icons/icon-512.svg',
+  './fonts/Corbel-Regular.ttf',
+  './fonts/Corbel-Light.ttf',
+  './fonts/Corbel-Bold.ttf'
 ];
 
 self.addEventListener('install', (event) => {

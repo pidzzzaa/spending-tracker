@@ -3,16 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f766e" />
+  <meta name="theme-color" content="#D2D5CE" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Spending Tracker</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icons/icon-192.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icons/icon-192.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -101,6 +98,15 @@
       <main class="content">
         <!-- DASHBOARD -->
         <section id="page-dashboard" class="page active">
+          <div class="wallet-strip-head">
+            <div>
+              <p class="panel-eyebrow">Accounts</p>
+              <h3 class="panel-title">Your wallets</h3>
+            </div>
+            <span class="panel-badge">Tap to filter</span>
+          </div>
+          <div class="wallet-strip" id="dashboard-wallets"></div>
+
           <div class="metrics-grid">
             <div class="metric-card metric-card-hero">
               <div class="metric-top">
@@ -356,6 +362,17 @@
             </div>
             <div class="settings-row">
               <div>
+                <p class="settings-label">Import</p>
+                <p class="settings-desc">Upload a CSV exported from this app. Matching transactions are skipped.</p>
+              </div>
+              <div class="settings-control">
+                <input id="import-file" type="file" accept=".csv,text/csv" class="input input-sm" />
+                <button class="btn btn-ghost btn-sm" id="import-btn">Import CSV</button>
+              </div>
+              <p id="import-summary" class="import-summary"></p>
+            </div>
+            <div class="settings-row">
+              <div>
                 <p class="settings-label">Connection</p>
                 <p class="settings-desc">API: <code id="api-url-display" class="code-inline"></code></p>
               </div>
@@ -374,6 +391,11 @@
       </footer>
     </div>
 
+    <!-- Floating add button (phone only) -->
+    <button id="fab-add" class="fab" aria-label="Add expense">
+      <svg viewBox="0 0 24 24" fill="none" width="26" height="26" aria-hidden="true"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+
     <!-- Mobile bottom nav -->
     <nav class="mobile-nav" aria-label="Main mobile">
       <button class="mobile-nav-item active" data-page="dashboard">
@@ -383,9 +405,6 @@
       <button class="mobile-nav-item" data-page="transactions">
         <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><path d="M7 7h14M7 12h14M7 17h14M3 7h.01M3 12h.01M3 17h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         <span>History</span>
-      </button>
-      <button class="mobile-nav-item mobile-nav-item-add" data-page="add" aria-label="Add expense">
-        <svg viewBox="0 0 24 24" fill="none" width="24" height="24"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
       <button class="mobile-nav-item" data-page="wallets">
         <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h13A2.5 2.5 0 0 1 21 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5v-9Z" stroke="currentColor" stroke-width="1.7"/><path d="M16 12h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>

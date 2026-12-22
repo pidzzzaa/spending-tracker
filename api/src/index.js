@@ -65,6 +65,9 @@ export default {
       // Export
       if (path === '/api/export.csv' && request.method === 'GET') return await exportCsv(url, env, cors);
 
+      // Import
+      if (path === '/api/import' && request.method === 'POST') return await importCsv(request, env, cors);
+
       return json({ error: 'Not found' }, 404, cors);
     } catch (err) {
       console.error(err);
@@ -434,6 +437,151 @@ async function exportCsv(url, env, cors) {
     status: 200,
     headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="transactions.csv"', ...cors },
   });
+}
+
+/* -------------------- Import -------------------- */
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let quoted = false;
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (quoted) {
+      if (c === '"') {
+        if (src[i + 1] === '"') { field += '"'; i++; }
+        else quoted = false;
+      } else {
+        field += c;
+      }
+    } else if (c === '"' && field === '') {
+      quoted = true;
+    } else if (c === ',') {
+      row.push(field);
+      field = '';
+    } else if (c === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else if (c !== '\r') {
+      field += c;
+    }
+  }
+  if (field !== '' || row.length) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows.filter(r => r.some(v => String(v).trim() !== ''));
+}
+
+function dedupeKey(walletId, occurredAt, type, amount, category, note) {
+  return [
+    walletId,
+    occurredAt,
+    type,
+    Number(amount).toFixed(2),
+    String(category || '').toLowerCase(),
+    String(note || '').toLowerCase(),
+  ].join('|');
+}
+
+async function importCsv(request, env, cors) {
+  const body = await readJson(request);
+  const csv = String(body.csv || '');
+  if (!csv.trim()) return json({ error: 'csv is required' }, 400, cors);
+
+  const rows = parseCsv(csv);
+  if (rows.length < 2) return json({ error: 'CSV has no transaction rows' }, 400, cors);
+
+  const header = rows[0].map(h => h.trim().toLowerCase());
+  const required = ['occurred_at', 'type', 'amount', 'category', 'wallet', 'note', 'source'];
+  const missing = required.filter(h => !header.includes(h));
+  if (missing.length) return json({ error: 'Missing CSV columns: ' + missing.join(', ') }, 400, cors);
+  const idx = Object.fromEntries(header.map((h, i) => [h, i]));
+
+  const { results: wallets } = await env.DB.prepare(`SELECT * FROM wallets`).all();
+  const walletByName = new Map(wallets.map(w => [w.name.trim().toLowerCase(), w]));
+
+  const { results: existingTx } = await env.DB.prepare(
+    `SELECT wallet_id, occurred_at, type, amount, category, note FROM transactions`
+  ).all();
+  const seen = new Set(existingTx.map(t => dedupeKey(
+    t.wallet_id, t.occurred_at, t.type, t.amount, t.category, t.note
+  )));
+
+  const currencyRow = await env.DB.prepare(`SELECT value FROM settings WHERE key='currency'`).first();
+  const defaultCurrency = sanitizeText(currencyRow?.value || 'PHP', 10).toUpperCase() || 'PHP';
+
+  const inserts = [];
+  const touchedWallets = new Map();
+  let imported = 0;
+  let skipped = 0;
+  let wallets_created = 0;
+  const createdAt = nowIso();
+
+  for (const row of rows.slice(1)) {
+    const get = key => String(row[idx[key]] == null ? '' : row[idx[key]]).trim();
+    const walletName = sanitizeText(get('wallet'), 60);
+    if (!walletName) { skipped++; continue; }
+
+    let wallet = walletByName.get(walletName.toLowerCase());
+    if (!wallet) {
+      const id = uid();
+      wallet = {
+        id,
+        name: walletName,
+        currency: defaultCurrency,
+        starting_balance: 0,
+        current_balance: 0,
+      };
+      await env.DB.prepare(
+        `INSERT INTO wallets (id, name, currency, starting_balance, current_balance, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).bind(id, wallet.name, wallet.currency, 0, 0, createdAt).run();
+      walletByName.set(walletName.toLowerCase(), wallet);
+      wallets_created++;
+    }
+
+    const type = normalizeType(get('type'));
+    const amount = Math.abs(num(get('amount'), NaN));
+    if (!Number.isFinite(amount) || amount <= 0) { skipped++; continue; }
+
+    const occurred_at = normalizeDate(get('occurred_at'));
+    const category = sanitizeText(get('category'), 60) || (type === 'income' ? 'Income' : 'Other');
+    const note = sanitizeText(get('note'), 300);
+    const source = get('source').toLowerCase() === 'ai' ? 'ai' : 'manual';
+    const key = dedupeKey(wallet.id, occurred_at, type, amount, category, note);
+    if (seen.has(key)) { skipped++; continue; }
+    seen.add(key);
+
+    inserts.push(env.DB.prepare(
+      `INSERT INTO transactions (id, wallet_id, type, amount, category, note, occurred_at, source, raw_message, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(uid(), wallet.id, type, amount, category, note, occurred_at, source, null, createdAt));
+    touchedWallets.set(wallet.id, wallet);
+    imported++;
+  }
+
+  if (inserts.length) await env.DB.batch(inserts);
+
+  for (const wallet of touchedWallets.values()) {
+    const sums = await env.DB.prepare(
+      `SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END), 0) AS delta
+       FROM transactions WHERE wallet_id = ?`
+    ).bind(wallet.id).first();
+    const balance = num(wallet.starting_balance, 0) + num(sums?.delta, 0);
+    await env.DB.prepare(`UPDATE wallets SET current_balance = ? WHERE id = ?`).bind(balance, wallet.id).run();
+  }
+
+  const summary = {
+    imported,
+    skipped,
+    wallets_created,
+    total: rows.length - 1,
+  };
+  return json({ summary }, 200, cors);
 }
 
 /* -------------------- AI parse -------------------- */

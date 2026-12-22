@@ -7,6 +7,7 @@ Personal spending tracker with a responsive PWA frontend (GitHub Pages) and a sh
 - Wallets: multiple wallets, balances update on transactions
 - Transactions: category, cost, wallet deducted, filters
 - Add expense via in-app AI chat (free-tier LLM) with manual fallback
+- Import transactions from an exported CSV (duplicates skipped; missing wallets created)
 - Installable PWA (Add to Home Screen), shared data across devices
 
 ## Repo layout
@@ -77,3 +78,4 @@ The local Worker test used PIN `1234` in `.dev.vars`; the AI chat needs a real k
 - Single-user app protected by a PIN. Data is stored in your D1 database.
 - "Current money" = sum of wallet balances. Expenses deduct; income/top-ups add.
 - Default currency: PHP (change in Settings).
+- UI font: Corbel (Regular/Light/Bold) bundled in `web/fonts/`. Only redistribute if you have the rights to do so.

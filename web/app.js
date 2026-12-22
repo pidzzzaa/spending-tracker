@@ -22,20 +22,20 @@
   const $$ = (sel, ctx = document) => Array.from(ctx.querySelectorAll(sel));
 
   const CATEGORY_COLORS = {
-    Food: '#0f766e',
-    Transport: '#3b82a1',
-    Bills: '#d4a24a',
-    Shopping: '#d9777a',
-    Health: '#6a9a7b',
-    Entertainment: '#8b7aa8',
-    Groceries: '#7aa07a',
-    Education: '#5b8fb0',
-    Travel: '#4f9a94',
-    Personal: '#c28b6a',
-    Income: '#4a9a72',
-    Other: '#9aa6a2',
+    Food: '#4D594B',
+    Transport: '#717C6E',
+    Bills: '#90998D',
+    Shopping: '#141F13',
+    Health: '#717C6E',
+    Entertainment: '#4D594B',
+    Groceries: '#90998D',
+    Education: '#141F13',
+    Travel: '#717C6E',
+    Personal: '#4D594B',
+    Income: '#141F13',
+    Other: '#90998D',
   };
-  const PALETTE = ['#0f766e','#3b82a1','#d4a24a','#d9777a','#6a9a7b','#8b7aa8','#7aa07a','#5b8fb0','#c28b6a','#9aa6a2'];
+  const PALETTE = ['#141F13', '#4D594B', '#717C6E', '#90998D', '#D2D5CE'];
 
   // -------------------- Helpers --------------------
   function apiBase() {
@@ -192,6 +192,7 @@
     state.wallets = data.wallets || [];
     renderWalletOptions();
     renderWalletsPage();
+    renderDashboardWallets();
   }
 
   async function loadDashboard() {
@@ -212,6 +213,7 @@
       }
     }
     renderDashboard();
+    renderDashboardWallets();
   }
 
   async function loadTransactions() {
@@ -336,7 +338,7 @@
     badge.textContent = fmtMoney(total, currency);
 
     if (!byCategory.length || total <= 0) {
-      chart.style.background = 'conic-gradient(#e6ecea 0deg 360deg)';
+      chart.style.background = 'conic-gradient(#D2D5CE 0deg 360deg)';
       legend.innerHTML = '<p class="empty-hint">No expenses in this period.</p>';
       return;
     }
@@ -525,6 +527,33 @@
         </div>
       </div>
     `).join('');
+  }
+
+  function renderDashboardWallets() {
+    const el = $('dashboard-wallets');
+    if (!el) return;
+    const allBalance = state.wallets.reduce((sum, w) => sum + num(w.current_balance), 0);
+    const cards = [
+      { id: '', name: 'All wallets', balance: allBalance, currency: state.currency },
+      ...state.wallets.map(w => ({
+        id: w.id,
+        name: w.name,
+        balance: w.current_balance,
+        currency: w.currency || state.currency,
+      })),
+    ];
+    el.innerHTML = cards.map(w => `
+      <button class="wallet-mini-card${w.id === state.selectedWalletId ? ' is-active' : ''}" data-wallet-id="${escapeHtml(w.id)}" type="button">
+        <span class="wallet-mini-name">${escapeHtml(w.name)}</span>
+        <span class="wallet-mini-balance">${escapeHtml(fmtMoney(w.balance, w.currency))}</span>
+        <span class="wallet-mini-currency">${escapeHtml(w.currency)}</span>
+      </button>
+    `).join('');
+  }
+
+  function num(value) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
   }
 
   // -------------------- Wallet modal --------------------
@@ -822,6 +851,33 @@
       .catch(err => toast(err.message, 'error'));
   }
 
+  async function handleImport() {
+    const input = $('import-file');
+    const summary = $('import-summary');
+    const button = $('import-btn');
+    const file = input.files && input.files[0];
+    if (!file) {
+      toast('Choose a CSV file first.', 'error');
+      return;
+    }
+    summary.textContent = 'Importing...';
+    button.disabled = true;
+    try {
+      const csv = await file.text();
+      const data = await apiPost('/api/import', { csv });
+      const s = data.summary || data;
+      summary.textContent = `Imported ${s.imported} transaction(s), ${s.wallets_created} wallet(s) created, ${s.skipped} duplicate(s) skipped.`;
+      toast(`Imported ${s.imported} transaction(s).`);
+      input.value = '';
+      await loadAll();
+    } catch (err) {
+      summary.textContent = 'Import failed: ' + err.message;
+      toast(err.message, 'error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   // -------------------- Event wiring --------------------
   function bindEvents() {
     $('login-form').addEventListener('submit', handleLoginSubmit);
@@ -832,7 +888,20 @@
       btn.addEventListener('click', () => navigateTo(btn.dataset.page));
     });
     $('top-add-btn').addEventListener('click', () => navigateTo('add'));
+    $('fab-add').addEventListener('click', () => navigateTo('add'));
     $('view-all-tx-btn').addEventListener('click', () => navigateTo('transactions'));
+
+    // Dashboard wallet cards double as a wallet filter
+    $('dashboard-wallets').addEventListener('click', (e) => {
+      const card = e.target.closest('.wallet-mini-card');
+      if (!card) return;
+      state.selectedWalletId = card.dataset.walletId || '';
+      localStorage.setItem('st_wallet_filter', state.selectedWalletId);
+      $('global-wallet-filter').value = state.selectedWalletId;
+      $('tx-wallet-filter').value = state.selectedWalletId;
+      renderDashboardWallets();
+      Promise.allSettled([loadDashboard(), loadTransactions()]);
+    });
 
     // Wallet filter
     $('global-wallet-filter').addEventListener('change', async (e) => {
@@ -911,6 +980,7 @@
     // Settings
     $('save-settings-btn').addEventListener('click', saveSettings);
     $('export-btn').addEventListener('click', exportCsv);
+    $('import-btn').addEventListener('click', handleImport);
     $('refresh-btn').addEventListener('click', async () => {
       await loadSettings();
       await loadAll();
