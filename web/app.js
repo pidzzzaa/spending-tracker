@@ -18,6 +18,7 @@
     pendingParse: null,
     themePref: localStorage.getItem('st_theme') || 'system',
     goals: [],
+    categories: [],
     walletDetailId: '',
     walletDetailTransactions: [],
   };
@@ -211,7 +212,7 @@
   async function loadAll() {
     setFooterStatus('Syncing...');
     try {
-      await Promise.all([loadWallets(), loadDashboard(), loadTransactions(), loadSavings()]);
+      await Promise.all([loadWallets(), loadCategories(), loadDashboard(), loadTransactions(), loadSavings()]);
       setFooterStatus('Synced with your database.');
     } catch (err) {
       console.error(err);
@@ -329,11 +330,77 @@
     else if (state.selectedWalletId && state.wallets.some(w => w.id === state.selectedWalletId)) sel.value = state.selectedWalletId;
   }
 
+  function allCategoryOptions() {
+    const used = [...state.transactions, ...(state.walletDetailTransactions || [])].map(t => t.category);
+    return [...new Set([...state.categories, ...used].filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }
+
+  function renderCategoryOptions() {
+    const list = $('category-suggestions');
+    if (list) {
+      list.innerHTML = state.categories.map(c => `<option value="${escapeHtml(c)}"></option>`).join('');
+    }
+    renderCategoryFilter();
+    renderWalletDetailCategoryFilter();
+    renderCategorySettings();
+  }
+
+  function renderCategorySettings() {
+    const wrap = $('category-chips');
+    if (!wrap) return;
+    wrap.innerHTML = state.categories.map(c => `
+      <span class="category-chip">
+        ${escapeHtml(c)}
+        <button type="button" class="category-chip-del" data-category="${escapeHtml(c)}" title="Delete ${escapeHtml(c)}" aria-label="Delete category ${escapeHtml(c)}">×</button>
+      </span>
+    `).join('') || '<p class="empty-hint">No categories yet. Add one below.</p>';
+  }
+
+  async function loadCategories() {
+    const data = await apiGet('/api/categories');
+    state.categories = data.categories || [];
+    renderCategoryOptions();
+  }
+
+  async function handleAddCategory() {
+    const input = $('new-category-input');
+    const err = $('category-error');
+    const name = input.value.trim();
+    err.textContent = '';
+    if (!name) { err.textContent = 'Enter a category name.'; return; }
+    const btn = $('add-category-btn');
+    btn.disabled = true;
+    try {
+      const data = await apiPost('/api/categories', { name });
+      state.categories = data.categories || state.categories;
+      input.value = '';
+      renderCategoryOptions();
+      toast(`Category "${name}" added.`);
+    } catch (e) {
+      err.textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function handleDeleteCategory(name) {
+    if (!confirm(`Delete category "${name}"? Existing transactions will keep their saved category.`)) return;
+    try {
+      const data = await apiDelete('/api/categories/' + encodeURIComponent(name));
+      state.categories = data.categories || state.categories;
+      renderCategoryOptions();
+      toast(`Category "${name}" deleted.`);
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
   function renderCategoryFilter() {
     const sel = $('tx-category-filter');
     if (!sel) return;
     const prev = sel.value;
-    const cats = [...new Set(state.transactions.map(t => t.category).filter(Boolean))].sort();
+    const cats = allCategoryOptions();
     sel.innerHTML = '<option value="">All categories</option>' + cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
     if (prev && cats.includes(prev)) sel.value = prev;
   }
@@ -423,33 +490,99 @@
 
     // If too many days, group into buckets
     let buckets = days;
+    let bucketSize = 1;
     if (days.length > 14) {
-      const size = days.length > 60 ? 7 : 3; // weekly for 90d, 3-day for 30d
+      bucketSize = days.length > 60 ? 7 : 3; // weekly for 90d, 3-day for 30d
       buckets = [];
-      for (let i = 0; i < days.length; i += size) {
-        const chunk = days.slice(i, i + size);
+      for (let i = 0; i < days.length; i += bucketSize) {
+        const chunk = days.slice(i, i + bucketSize);
         const total = chunk.reduce((s, x) => s + x.total, 0);
-        const label = chunk.length === 1 ? chunk[0].label : (chunk[0].label.split(' ')[1] || chunk[0].label);
-        const fullLabel = chunk.length === 1 ? chunk[0].label : (chunk[0].label + '–' + chunk[chunk.length-1].label.split(' ').pop());
-        buckets.push({ key: chunk[0].key, label: label, fullLabel, total });
+        const label = chunk[0].label;
+        const fullLabel = chunk.length === 1 ? chunk[0].label : (chunk[0].label + ' – ' + chunk[chunk.length - 1].label);
+        buckets.push({ key: chunk[0].key, label, fullLabel, total });
       }
     } else {
-      buckets = days.map(d => ({ ...d, fullLabel: d.label, label: d.label.split(' ')[1] || d.label }));
+      buckets = days.map(d => ({ ...d, fullLabel: d.label, label: d.label }));
     }
 
-    const max = Math.max(...buckets.map(b => b.total), 1);
-    el.innerHTML = buckets.map(b => {
-      const h = Math.round((b.total / max) * 100);
-      const height = b.total > 0 ? Math.max(4, h) : 0;
+    const n = buckets.length;
+    const W = 620, H = 230;
+    const pad = { l: 52, r: 16, t: 14, b: 28 };
+    const iw = W - pad.l - pad.r;
+    const ih = H - pad.t - pad.b;
+    const maxVal = Math.max(...buckets.map(b => b.total), 1);
+    const maxY = maxVal * 1.15;
+    const x = (i) => pad.l + (n > 1 ? (i / (n - 1)) * iw : iw / 2);
+    const y = (v) => pad.t + ih - (Math.max(0, Number(v) || 0) / maxY) * ih;
+
+    // Least-squares linear regression over bucket index
+    const meanY = buckets.reduce((s, b) => s + b.total, 0) / n;
+    const meanX = (n - 1) / 2;
+    let denom = 0, cov = 0;
+    buckets.forEach((b, i) => {
+      denom += (i - meanX) ** 2;
+      cov += (i - meanX) * (b.total - meanY);
+    });
+    const slope = denom ? cov / denom : 0;
+    const intercept = meanY - slope * meanX;
+    const trendStart = Math.max(0, intercept);
+    const trendEnd = Math.max(0, intercept + slope * (n - 1));
+    const relChange = meanY > 0 ? ((trendEnd - trendStart) / meanY) * 100 : 0;
+    const trendDir = relChange <= -5 ? 'down' : (relChange >= 5 ? 'up' : 'flat');
+    const trendText = trendDir === 'down'
+      ? `Trending down ${Math.round(Math.abs(relChange))}%`
+      : (trendDir === 'up' ? `Trending up ${Math.round(Math.abs(relChange))}%` : 'Steady');
+    const trendClass = trendDir === 'down' ? 'history-trend-down' : (trendDir === 'up' ? 'history-trend-up' : '');
+
+    const line = buckets.map((b, i) => `${i ? 'L' : 'M'} ${x(i).toFixed(1)} ${y(b.total).toFixed(1)}`).join(' ');
+    const area = `${line} L ${x(n - 1).toFixed(1)} ${(pad.t + ih).toFixed(1)} L ${x(0).toFixed(1)} ${(pad.t + ih).toFixed(1)} Z`;
+    const shortMoney = (v) => fmtMoney(Math.round(v), currency).replace(/\.00$/, '');
+
+    const grid = [0, 0.5, 1].map(f => {
+      const gy = pad.t + ih - f * ih;
       return `
-        <div class="bar-group" title="${escapeHtml(b.fullLabel)}: ${escapeHtml(fmtMoney(b.total, currency))}">
-          <div class="bar-track">
-            <div class="bar-fill" style="height:${height}%"></div>
-          </div>
-          <span class="bar-label">${escapeHtml(b.label)}</span>
-        </div>
+        <line x1="${pad.l}" y1="${gy.toFixed(1)}" x2="${(W - pad.r).toFixed(1)}" y2="${gy.toFixed(1)}" class="history-grid-line" />
+        <text x="${(pad.l - 6).toFixed(1)}" y="${(gy + 3).toFixed(1)}" text-anchor="end" class="history-chart-label">${escapeHtml(shortMoney(maxY * f))}</text>
       `;
     }).join('');
+
+    const labelIdx = n >= 5 ? [0, Math.floor((n - 1) / 2), n - 1] : (n > 1 ? [0, n - 1] : [0]);
+    const xLabels = labelIdx.map((i, k) => {
+      const anchor = k === 0 ? 'start' : (k === labelIdx.length - 1 ? 'end' : 'middle');
+      return `<text x="${x(i).toFixed(1)}" y="${(H - 6).toFixed(1)}" text-anchor="${anchor}" class="history-chart-label">${escapeHtml(buckets[i].label)}</text>`;
+    }).join('');
+
+    const trendLine = n > 1
+      ? `<line x1="${x(0).toFixed(1)}" y1="${y(trendStart).toFixed(1)}" x2="${x(n - 1).toFixed(1)}" y2="${y(trendEnd).toFixed(1)}" class="history-line-trend" />`
+      : '';
+    const points = buckets.map((b, i) => `
+      <circle cx="${x(i).toFixed(1)}" cy="${y(b.total).toFixed(1)}" r="3" class="history-point">
+        <title>${escapeHtml(b.fullLabel)}: ${escapeHtml(fmtMoney(b.total, currency))}</title>
+      </circle>
+    `).join('');
+    const periodTotal = buckets.reduce((s, b) => s + b.total, 0);
+    const unit = bucketSize === 1 ? 'day' : `${bucketSize} days`;
+
+    el.innerHTML = `
+      <div class="history-chart-wrap">
+        <div class="history-chart-legend">
+          <span><i class="history-dot history-dot-actual"></i>Spending</span>
+          <span><i class="history-dot history-dot-trend"></i>Trend: <strong class="history-trend ${trendClass}">${trendText}</strong></span>
+        </div>
+        <svg class="history-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Spending history line chart with trend line">
+          ${grid}
+          ${trendLine}
+          <path d="${area}" class="history-area"></path>
+          <path d="${line}" class="history-line"></path>
+          ${points}
+          ${xLabels}
+        </svg>
+        <div class="history-chart-meta">
+          <span>Avg ${escapeHtml(fmtMoney(meanY, currency))} / ${unit}</span>
+          <span>Total ${escapeHtml(fmtMoney(periodTotal, currency))}</span>
+        </div>
+      </div>
+    `;
   }
 
   function renderRecent(items, currency) {
@@ -620,7 +753,8 @@
     const sel = $('wallet-detail-category');
     if (!sel) return;
     const current = sel.value;
-    const cats = [...new Set(state.walletDetailTransactions.map(t => t.category).filter(Boolean))].sort();
+    const cats = [...new Set([...state.categories, ...state.walletDetailTransactions.map(t => t.category)].filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
     const options = ['<option value="">All categories</option>']
       .concat(cats.map(c => `<option value="${escapeHtml(c)}"${c === current ? ' selected' : ''}>${escapeHtml(c)}</option>`));
     sel.innerHTML = options.join('');
@@ -1423,6 +1557,14 @@
       btn.addEventListener('click', () => setTheme(btn.dataset.themeValue));
     });
     $('save-settings-btn').addEventListener('click', saveSettings);
+    $('add-category-btn').addEventListener('click', handleAddCategory);
+    $('new-category-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); handleAddCategory(); }
+    });
+    $('category-chips').addEventListener('click', (e) => {
+      const del = e.target.closest('.category-chip-del');
+      if (del) handleDeleteCategory(del.dataset.category);
+    });
     $('export-btn').addEventListener('click', exportCsv);
     $('import-btn').addEventListener('click', handleImport);
     $('refresh-btn').addEventListener('click', async () => {

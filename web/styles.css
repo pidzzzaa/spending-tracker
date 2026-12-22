@@ -677,49 +677,81 @@ code {
 
 .history-chart {
   min-height: 260px;
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding-top: 16px;
+  padding-top: 4px;
 }
-.bar-group {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  height: 260px;
-  justify-content: flex-end;
-}
-.bar-track {
-  width: 100%;
-  max-width: 44px;
-  height: 220px;
+.history-chart-wrap {
+  border: 1px solid var(--line-light);
   background: var(--soft);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
+  padding: 12px 12px 8px;
+}
+.history-chart-legend {
   display: flex;
-  align-items: flex-end;
-  overflow: hidden;
-  position: relative;
+  gap: 14px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-bottom: 8px;
 }
-.bar-fill {
+.history-chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.history-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  display: inline-block;
+}
+.history-dot-actual { background: var(--teal); }
+.history-dot-trend { background: transparent; border: 2px dashed var(--ink-soft); }
+.history-trend {
+  font-weight: 600;
+  color: var(--ink);
+}
+.history-trend-down { color: var(--teal); }
+.history-trend-up { color: var(--rose); }
+.history-svg {
   width: 100%;
-  background: linear-gradient(180deg, var(--bar-gradient-start) 0%, var(--bar-gradient-end) 100%);
-  border-radius: 8px;
-  min-height: 0;
-  transition: height 0.3s ease;
+  height: auto;
+  display: block;
 }
-.bar-fill:hover { filter: brightness(1.05); }
-.bar-label {
+.history-grid-line {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 3 5;
+  opacity: 0.65;
+}
+.history-area { fill: var(--teal); opacity: 0.12; }
+.history-line {
+  fill: none;
+  stroke: var(--teal);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.history-line-trend {
+  fill: none;
+  stroke: var(--ink-soft);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  stroke-linecap: round;
+}
+.history-point {
+  fill: var(--surface);
+  stroke: var(--teal);
+  stroke-width: 1.8;
+}
+.history-chart-label {
   font-size: 10px;
-  color: var(--ink-soft);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-  text-align: center;
-  min-height: 14px;
+  fill: var(--ink-soft);
+}
+.history-chart-meta {
+  margin-top: 6px;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--ink-muted);
 }
 .empty-hint {
   color: var(--ink-soft);
@@ -1012,6 +1044,42 @@ code {
 .settings-label { font-size: 14px; font-weight: 600; color: var(--ink); margin-bottom: 2px; }
 .settings-desc { font-size: 13px; color: var(--ink-soft); line-height: 1.6; }
 .settings-control { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.settings-row-stack { flex-direction: column; align-items: stretch; gap: 12px; }
+.category-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.category-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-alt);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.category-chip-del {
+  border: none;
+  background: transparent;
+  color: var(--ink-soft);
+  padding: 0 3px;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  border-radius: 999px;
+}
+.category-chip-del:hover { color: var(--rose); background: var(--hover); }
+.category-add {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.category-add .input-sm { flex: 1; min-width: 180px; max-width: 320px; }
 .code-inline { font-size: 12px; }
 
 /* ============ Modal ============ */
@@ -1455,8 +1523,8 @@ code {
     scroll-snap-type: x mandatory;
   }
   .wallet-mini-card { flex: 0 0 160px; scroll-snap-align: start; }
-  .history-chart { gap: 4px; }
-  .bar-label { font-size: 9px; }
+  .history-chart { min-height: 220px; }
+  .category-add .input-sm { max-width: none; }
   .login-card { padding: 28px 22px; }
   .login-brand h1 { font-size: 32px; }
 }

@@ -55,6 +55,14 @@ export default {
       // Dashboard
       if (path === '/api/dashboard' && request.method === 'GET') return await dashboard(url, env, cors);
 
+      // Categories
+      if (path === '/api/categories' && request.method === 'GET') return await listCategories(env, cors);
+      if (path === '/api/categories' && request.method === 'POST') return await createCategory(request, env, cors);
+      const categoryMatch = path.match(/^\/api\/categories\/([^/]+)$/);
+      if (categoryMatch && request.method === 'DELETE') {
+        return await deleteCategory(decodeURIComponent(categoryMatch[1]), env, cors);
+      }
+
       // Settings
       if (path === '/api/settings' && request.method === 'GET') return await getSettings(env, cors);
       if (path === '/api/settings' && request.method === 'POST') return await saveSettings(request, env, cors);
@@ -612,8 +620,50 @@ async function importCsv(request, env, cors) {
   return json({ summary }, 200, cors);
 }
 
+/* -------------------- Categories -------------------- */
+const DEFAULT_CATEGORIES = ['Food', 'Transport', 'Bills', 'Shopping', 'Health', 'Entertainment', 'Groceries', 'Education', 'Travel', 'Personal', 'Income', 'Other'];
+
+async function getCategories(env) {
+  try {
+    const { results } = await env.DB.prepare(`SELECT name FROM categories ORDER BY name COLLATE NOCASE ASC`).all();
+    if (results.length) return results.map(r => r.name);
+  } catch (e) {
+    console.warn('categories table unavailable, using defaults:', e.message);
+  }
+  return [...DEFAULT_CATEGORIES];
+}
+
+async function listCategories(env, cors) {
+  return json({ categories: await getCategories(env) }, 200, cors);
+}
+
+async function createCategory(request, env, cors) {
+  const body = await readJson(request);
+  const name = sanitizeText(body.name, 60);
+  if (!name) return json({ error: 'Category name is required' }, 400, cors);
+  const categories = await getCategories(env);
+  if (categories.some(c => c.toLowerCase() === name.toLowerCase())) {
+    return json({ error: 'Category already exists' }, 409, cors);
+  }
+  if (categories.length >= 50) return json({ error: 'Maximum 50 categories' }, 400, cors);
+  try {
+    await env.DB.prepare(`INSERT INTO categories (name) VALUES (?)`).bind(name).run();
+  } catch (e) {
+    return json({ error: e.message || 'Could not add category' }, 400, cors);
+  }
+  return json({ categories: await getCategories(env) }, 201, cors);
+}
+
+async function deleteCategory(name, env, cors) {
+  const categories = await getCategories(env);
+  const match = categories.find(c => c.toLowerCase() === name.toLowerCase());
+  if (!match) return json({ error: 'Category not found' }, 404, cors);
+  if (categories.length <= 1) return json({ error: 'Keep at least one category' }, 400, cors);
+  await env.DB.prepare(`DELETE FROM categories WHERE name = ?`).bind(match).run();
+  return json({ categories: await getCategories(env) }, 200, cors);
+}
+
 /* -------------------- AI parse -------------------- */
-const CATEGORIES = ['Food', 'Transport', 'Bills', 'Shopping', 'Health', 'Entertainment', 'Groceries', 'Education', 'Travel', 'Personal', 'Income', 'Other'];
 
 async function aiParse(request, env, cors) {
   const body = await readJson(request);
@@ -639,7 +689,7 @@ Return ONLY a JSON object (no markdown, no explanation) with these keys:
 {
   "type": "expense" or "income",
   "amount": number (positive),
-  "category": one of ${JSON.stringify(CATEGORIES)} or a short custom category,
+  "category": one of ${JSON.stringify(await getCategories(env))} or a short custom category,
   "walletName": one of ${JSON.stringify(walletNames)} or null if not mentioned,
   "note": short description,
   "occurredAt": ISO 8601 datetime string (use ${today} if no date mentioned),

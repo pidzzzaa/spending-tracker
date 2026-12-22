@@ -69,10 +69,6 @@
           <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M7 7h14M7 12h14M7 17h14M3 7h.01M3 12h.01M3 17h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           <span>Transactions</span>
         </button>
-        <button class="nav-item" data-page="add">
-          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          <span>Add expense</span>
-        </button>
         <button class="nav-item" data-page="wallets">
           <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h13A2.5 2.5 0 0 1 21 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5v-9Z" stroke="currentColor" stroke-width="1.7"/><path d="M16 12h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           <span>Wallets</span>
@@ -305,12 +301,7 @@
                 <div class="form-row">
                   <label class="field-label" for="tx-category">Category</label>
                   <input id="tx-category" type="text" class="input" list="category-suggestions" placeholder="e.g. Food" required />
-                  <datalist id="category-suggestions">
-                    <option value="Food"><option value="Transport"><option value="Bills">
-                    <option value="Shopping"><option value="Health"><option value="Entertainment">
-                    <option value="Groceries"><option value="Education"><option value="Travel">
-                    <option value="Personal"><option value="Income"><option value="Other">
-                  </datalist>
+                  <datalist id="category-suggestions"></datalist>
                 </div>
                 <div class="form-row">
                   <label class="field-label" for="tx-wallet">Wallet (deducted from)</label>
@@ -432,6 +423,18 @@
                 </div>
               </div>
             </div>
+            <div class="settings-row settings-row-stack">
+              <div>
+                <p class="settings-label">Categories</p>
+                <p class="settings-desc">Add your own categories or remove ones you don't use. Existing transactions keep their saved category.</p>
+              </div>
+              <div class="category-chips" id="category-chips"></div>
+              <div class="category-add">
+                <input id="new-category-input" type="text" class="input input-sm" maxlength="60" placeholder="New category (e.g. Love)" />
+                <button class="btn btn-ghost btn-sm" id="add-category-btn">Add category</button>
+              </div>
+              <p id="category-error" class="form-error"></p>
+            </div>
             <div class="settings-row">
               <div>
                 <p class="settings-label">Currency</p>
@@ -482,7 +485,7 @@
       </footer>
     </div>
 
-    <!-- Floating add button (phone only) -->
+    <!-- Floating add button (all screens) -->
     <button id="fab-add" class="fab" aria-label="Add expense">
       <svg viewBox="0 0 24 24" fill="none" width="26" height="26" aria-hidden="true"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
     </button>
