@@ -18,6 +18,8 @@
     pendingParse: null,
     themePref: localStorage.getItem('st_theme') || 'system',
     goals: [],
+    walletDetailId: '',
+    walletDetailTransactions: [],
   };
 
   const $ = (id) => document.getElementById(id);
@@ -267,6 +269,7 @@
     transactions: { title: 'Transactions', eyebrow: 'Ledger' },
     add: { title: 'Add expense', eyebrow: 'New entry' },
     wallets: { title: 'Wallets', eyebrow: 'Accounts' },
+    'wallet-detail': { title: 'Wallet details', eyebrow: 'Wallet' },
     savings: { title: 'Savings', eyebrow: 'Goals' },
     settings: { title: 'Settings', eyebrow: 'Preferences' },
   };
@@ -537,7 +540,7 @@
     }
     const cur = state.currency;
     grid.innerHTML = state.wallets.map(w => `
-      <div class="wallet-card">
+      <div class="wallet-card wallet-card-clickable" data-wallet-id="${escapeHtml(w.id)}" role="button" tabindex="0">
         <div class="wallet-card-top">
           <div>
             <p class="wallet-name">${escapeHtml(w.name)}</p>
@@ -556,7 +559,7 @@
         <p class="wallet-balance">${escapeHtml(fmtMoney(w.current_balance, w.currency || cur))}</p>
         <div class="wallet-card-foot">
           <span>Starting: ${escapeHtml(fmtMoney(w.starting_balance, w.currency || cur))}</span>
-          <span>${escapeHtml(fmtDate(w.created_at))}</span>
+          <span class="wallet-open-hint">View transactions →</span>
         </div>
       </div>
     `).join('');
@@ -582,6 +585,97 @@
         <span class="wallet-mini-currency">${escapeHtml(w.currency)}</span>
       </button>
     `).join('');
+  }
+
+  async function openWalletDetail(walletId) {
+    state.walletDetailId = walletId;
+    navigateTo('wallet-detail');
+    await loadWalletDetail();
+  }
+
+  async function loadWalletDetail() {
+    const wallet = state.wallets.find(w => w.id === state.walletDetailId);
+    if (!wallet) {
+      $('wallet-detail-name').textContent = 'Wallet not found';
+      $('wallet-detail-balance').textContent = '';
+      state.walletDetailTransactions = [];
+      renderWalletDetailTransactions();
+      return;
+    }
+    $('wallet-detail-name').textContent = wallet.name;
+    $('wallet-detail-balance').textContent = `${fmtMoney(wallet.current_balance, wallet.currency || state.currency)} available`;
+
+    const params = new URLSearchParams();
+    params.set('walletId', wallet.id);
+    const cat = $('wallet-detail-category') ? $('wallet-detail-category').value : '';
+    if (cat) params.set('category', cat);
+    params.set('limit', '200');
+    const data = await apiGet('/api/transactions?' + params.toString());
+    state.walletDetailTransactions = data.transactions || [];
+    renderWalletDetailCategoryFilter();
+    renderWalletDetailTransactions();
+  }
+
+  function renderWalletDetailCategoryFilter() {
+    const sel = $('wallet-detail-category');
+    if (!sel) return;
+    const current = sel.value;
+    const cats = [...new Set(state.walletDetailTransactions.map(t => t.category).filter(Boolean))].sort();
+    const options = ['<option value="">All categories</option>']
+      .concat(cats.map(c => `<option value="${escapeHtml(c)}"${c === current ? ' selected' : ''}>${escapeHtml(c)}</option>`));
+    sel.innerHTML = options.join('');
+    if (current && !cats.includes(current)) sel.value = '';
+  }
+
+  function renderWalletDetailTransactions() {
+    const tbody = $('wallet-detail-tbody');
+    const mobile = $('wallet-detail-mobile');
+    if (!tbody || !mobile) return;
+    const currency = (state.wallets.find(w => w.id === state.walletDetailId) || {}).currency || state.currency;
+    const txs = state.walletDetailTransactions;
+    if (!txs.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No transactions for this wallet yet.</td></tr>';
+      mobile.innerHTML = '<p class="empty-hint">No transactions for this wallet yet.</p>';
+      return;
+    }
+    tbody.innerHTML = txs.map(t => {
+      const isIncome = t.type === 'income';
+      const sign = isIncome ? '+' : '-';
+      const cls = isIncome ? 'tx-amount-income' : 'tx-amount-expense';
+      return `
+        <tr>
+          <td>${escapeHtml(fmtDate(t.occurred_at))}</td>
+          <td>${escapeHtml(t.note || '—')}</td>
+          <td><span class="cat-pill">${escapeHtml(t.category)}</span></td>
+          <td><span class="wallet-pill">${escapeHtml(t.wallet_name || '')}</span></td>
+          <td class="align-right"><span class="tx-amount ${cls}">${sign}${escapeHtml(fmtMoney(t.amount, currency))}</span></td>
+          <td class="align-right">
+            <button class="icon-btn btn-delete-tx" data-id="${escapeHtml(t.id)}" title="Delete" aria-label="Delete transaction">
+              <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    mobile.innerHTML = txs.map(t => {
+      const isIncome = t.type === 'income';
+      const sign = isIncome ? '+' : '-';
+      const cls = isIncome ? 'tx-amount-income' : 'tx-amount-expense';
+      return `
+        <div class="tx-row">
+          <div class="tx-icon ${isIncome ? 'tx-icon-income' : 'tx-icon-expense'}" aria-hidden="true">${isIncome ? '↓' : '↑'}</div>
+          <div class="tx-info">
+            <p class="tx-title">${escapeHtml(t.note || t.category)}</p>
+            <p class="tx-meta">${escapeHtml(t.category)} · ${escapeHtml(t.wallet_name || '')} · ${escapeHtml(fmtDate(t.occurred_at))}</p>
+          </div>
+          <div class="tx-amount ${cls}">${sign}${escapeHtml(fmtMoney(t.amount, currency))}</div>
+          <button class="icon-btn btn-delete-tx" data-id="${escapeHtml(t.id)}" aria-label="Delete transaction">
+            <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      `;
+    }).join('');
   }
 
   function num(value) {
@@ -975,6 +1069,7 @@
     try {
       const data = await apiDelete('/api/transactions/' + encodeURIComponent(id));
       await loadAll();
+      if (state.currentPage === 'wallet-detail') await loadWalletDetail();
       toast(data && data.savings_reversed ? 'Transaction deleted and savings updated.' : 'Transaction deleted and wallet restored.');
     } catch (err) {
       toast(err.message, 'error');
@@ -1184,8 +1279,8 @@
     $$('.nav-item[data-page], .mobile-nav-item[data-page]').forEach(btn => {
       btn.addEventListener('click', () => navigateTo(btn.dataset.page));
     });
-    $('top-add-btn').addEventListener('click', () => navigateTo('add'));
-    $('fab-add').addEventListener('click', () => navigateTo('add'));
+    const fab = $('fab-add');
+    if (fab) fab.addEventListener('click', () => navigateTo('add'));
     $('view-all-tx-btn').addEventListener('click', () => navigateTo('transactions'));
 
     // Dashboard wallet cards double as a wallet filter
@@ -1265,13 +1360,29 @@
         if (w) openWalletModal(w);
       } else if (delBtn) {
         handleDeleteWallet(delBtn.dataset.id);
+      } else if (e.target.closest('.wallet-card-clickable')) {
+        const card = e.target.closest('[data-wallet-id]');
+        if (card) openWalletDetail(card.dataset.walletId);
       }
     });
+    $('wallets-grid').addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const card = e.target.closest('.wallet-card-clickable');
+      if (!card || e.target.closest('button')) return;
+      e.preventDefault();
+      openWalletDetail(card.dataset.walletId);
+    });
+    $('wallet-detail-back').addEventListener('click', () => navigateTo('wallets'));
+    $('wallet-detail-category').addEventListener('change', loadWalletDetail);
 
-    // Transactions delete (table + mobile)
-    $('page-transactions').addEventListener('click', (e) => {
-      const btn = e.target.closest('.btn-delete-tx');
-      if (btn) handleDeleteTransaction(btn.dataset.id);
+    // Transactions delete (table + mobile, plus wallet detail)
+    ['page-transactions', 'page-wallet-detail'].forEach(id => {
+      const page = $(id);
+      if (!page) return;
+      page.addEventListener('click', (e) => {
+        const btn = e.target.closest('.btn-delete-tx');
+        if (btn) handleDeleteTransaction(btn.dataset.id);
+      });
     });
 
     // Savings

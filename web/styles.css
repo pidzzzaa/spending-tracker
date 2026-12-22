@@ -947,6 +947,20 @@ code {
   background: linear-gradient(180deg, var(--surface) 0%, var(--card-gradient-end) 100%);
   min-width: 0;
 }
+.wallet-card-clickable { cursor: pointer; }
+.wallet-card-clickable:hover { border-color: var(--ink-soft); }
+.wallet-open-hint { font-weight: 600; color: var(--teal); }
+.wallet-detail-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.wallet-detail-balance {
+  margin-top: 6px;
+  font-size: 15px;
+  color: var(--ink-muted);
+}
 .wallet-card-top {
   display: flex;
   align-items: flex-start;
@@ -1174,10 +1188,10 @@ code {
 
 /* ============ Floating add button (phone only) ============ */
 .fab {
-  display: none;
+  display: flex;
   position: fixed;
-  right: 18px;
-  bottom: calc(94px + env(safe-area-inset-bottom));
+  right: 20px;
+  bottom: calc(24px + env(safe-area-inset-bottom));
   width: 58px;
   height: 58px;
   border-radius: 50%;
@@ -1187,9 +1201,10 @@ code {
   justify-content: center;
   box-shadow: 0 8px 20px rgba(20, 31, 19, 0.28);
   z-index: 60;
-  transition: transform var(--transition), background-color var(--transition);
+  transition: transform var(--transition), background-color var(--transition), filter var(--transition);
 }
-.fab:hover { filter: brightness(0.92); }
+.fab:hover { filter: brightness(0.92); transform: translateY(-1px); }
+.fab:active { transform: translateY(0); }
 .fab:active { transform: scale(0.96); }
 
 /* ============ Import summary ============ */
@@ -1415,9 +1430,7 @@ code {
   .content { padding: 0 20px 24px; }
   .app-footer { padding: 16px 20px 24px; }
   .page-title { font-size: 28px; }
-  .btn-add-top span { display: none; }
-  .btn-add-top { width: 44px; padding: 0; justify-content: center; }
-  .fab { display: flex; }
+  .fab { bottom: calc(94px + env(safe-area-inset-bottom)); right: 18px; }
 }
 @media (max-width: 700px) {
   .metrics-grid { grid-template-columns: 1fr; gap: 14px; }
