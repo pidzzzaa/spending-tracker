@@ -886,6 +886,43 @@ function computeForecast(goal, contributions) {
   };
 }
 
+function buildSavingsChart(goal, contributions, forecast) {
+  const target = num(goal.target_amount, 0);
+  const current = num(goal.current_amount, 0);
+  const actual = [];
+  let cum = 0;
+  for (const c of contributions) {
+    cum += num(c.amount, 0);
+    const d = String(c.occurred_at || nowIso()).slice(0, 10);
+    actual.push({ d, v: Math.round(cum * 100) / 100 });
+  }
+
+  const projected = [];
+  if (forecast && forecast.status === 'on_track' && forecast.eta && forecast.daily_rate > 0 && current < target) {
+    const start = new Date();
+    const startDay = start.toISOString().slice(0, 10);
+    const etaDay = forecast.eta;
+    const etaDate = new Date(etaDay + 'T00:00:00Z');
+    const totalMs = Math.max(86400000, etaDate.getTime() - start.getTime());
+    const totalDays = Math.max(1, Math.round(totalMs / 86400000));
+    const steps = Math.min(10, Math.max(2, Math.ceil(totalDays / 7)));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const dt = new Date(start.getTime() + t * totalMs);
+      const d = dt.toISOString().slice(0, 10);
+      const v = Math.min(target, Math.round((current + (target - current) * t) * 100) / 100);
+      projected.push({ d, v });
+    }
+    // ensure endpoints are exact
+    if (projected.length) {
+      projected[0] = { d: startDay, v: Math.round(current * 100) / 100 };
+      projected[projected.length - 1] = { d: etaDay, v: target };
+    }
+  }
+
+  return { actual, projected, target, current };
+}
+
 async function defaultCurrency(env) {
   const row = await env.DB.prepare(`SELECT value FROM settings WHERE key='currency'`).first();
   return sanitizeText(row?.value || 'PHP', 10).toUpperCase() || 'PHP';
@@ -921,10 +958,12 @@ async function listSavings(env, cors) {
   const out = goals.map(g => {
     const list = byGoal.get(g.id) || [];
     const recentPace = list.slice(-5);
+    const forecast = computeForecast({ ...g, currency: g.currency || cur }, recentPace);
     return {
       ...g,
       currency: g.currency || cur,
-      forecast: computeForecast({ ...g, currency: g.currency || cur }, recentPace),
+      forecast,
+      chart: buildSavingsChart({ ...g, currency: g.currency || cur }, list, forecast),
       contributions: recentPace.slice().reverse().map(c => ({
         id: c.id,
         amount: c.amount,

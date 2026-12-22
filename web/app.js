@@ -596,6 +596,72 @@
     renderSavings();
   }
 
+  function renderSavingsChart(chart, currency) {
+    const c = chart || { actual: [], projected: [], target: 0, current: 0 };
+    const actual = Array.isArray(c.actual) ? c.actual : [];
+    const projected = Array.isArray(c.projected) ? c.projected : [];
+    if (actual.length < 1 && projected.length < 2) {
+      return '<div class="goal-chart-empty">Add contributions to see your savings and prediction line.</div>';
+    }
+
+    const W = 600, H = 220;
+    const pad = { l: 14, r: 14, t: 14, b: 28 };
+    const iw = W - pad.l - pad.r;
+    const ih = H - pad.t - pad.b;
+
+    const parseDay = (d) => new Date(String(d) + 'T00:00:00Z').getTime();
+    const ptsAll = [...actual, ...projected].filter(p => p && p.d && Number.isFinite(Number(p.v)));
+    const minX = Math.min(...ptsAll.map(p => parseDay(p.d)));
+    const maxX = Math.max(...ptsAll.map(p => parseDay(p.d)), minX + 86400000);
+    const maxY = Math.max(Number(c.target || 0), ...ptsAll.map(p => Number(p.v || 0)), 1);
+
+    const x = (d) => pad.l + ((parseDay(d) - minX) / (maxX - minX || 1)) * iw;
+    const y = (v) => pad.t + ih - (Math.max(0, Number(v || 0)) / (maxY || 1)) * ih;
+    const line = (pts) => pts.map((p, i) => `${i ? 'L' : 'M'} ${x(p.d).toFixed(1)} ${y(p.v).toFixed(1)}`).join(' ');
+    const area = (pts) => {
+      if (!pts.length) return '';
+      const first = pts[0], last = pts[pts.length - 1];
+      return `${line(pts)} L ${x(last.d).toFixed(1)} ${(pad.t + ih).toFixed(1)} L ${x(first.d).toFixed(1)} ${(pad.t + ih).toFixed(1)} Z`;
+    };
+
+    const targetY = y(c.target || maxY);
+    const lastActual = actual[actual.length - 1];
+    const lastProj = projected[projected.length - 1];
+    const labels = [];
+    if (actual.length) labels.push({ d: actual[0].d, anchor: 'start' });
+    if (lastProj && lastProj.d) labels.push({ d: lastProj.d, anchor: 'end' });
+    else if (lastActual && lastActual.d && actual.length > 1) labels.push({ d: lastActual.d, anchor: 'end' });
+
+    const labelSvg = labels.map((l, idx) => {
+      const lx = Math.min(W - pad.r, Math.max(pad.l, x(l.d)));
+      return `<text x="${lx.toFixed(1)}" y="${(H - 6).toFixed(1)}" text-anchor="${l.anchor}" class="goal-chart-label">${escapeHtml(fmtDate(l.d))}</text>`;
+    }).join('');
+
+    return `
+      <div class="goal-chart-wrap">
+        <div class="goal-chart-legend">
+          <span><i class="goal-dot goal-dot-actual"></i>Saved</span>
+          <span><i class="goal-dot goal-dot-proj"></i>Prediction</span>
+          <span><i class="goal-dot goal-dot-target"></i>Target</span>
+        </div>
+        <svg class="goal-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Savings prediction chart">
+          <line x1="${pad.l}" y1="${targetY.toFixed(1)}" x2="${(W - pad.r).toFixed(1)}" y2="${targetY.toFixed(1)}" class="goal-line-target" />
+          ${projected.length ? `<path d="${area(projected)}" class="goal-area-proj"></path>` : ''}
+          ${projected.length ? `<path d="${line(projected)}" class="goal-line-proj"></path>` : ''}
+          ${actual.length ? `<path d="${area(actual)}" class="goal-area-actual"></path>` : ''}
+          ${actual.length ? `<path d="${line(actual)}" class="goal-line-actual"></path>` : ''}
+          ${lastActual ? `<circle cx="${x(lastActual.d).toFixed(1)}" cy="${y(lastActual.v).toFixed(1)}" r="3.5" class="goal-point-actual"></circle>` : ''}
+          ${lastProj ? `<circle cx="${x(lastProj.d).toFixed(1)}" cy="${y(lastProj.v).toFixed(1)}" r="3.5" class="goal-point-proj"></circle>` : ''}
+          ${labelSvg}
+        </svg>
+        <div class="goal-chart-meta">
+          <span>${escapeHtml(fmtMoney(c.current || 0, currency))} saved</span>
+          <span>Target ${escapeHtml(fmtMoney(c.target || 0, currency))}</span>
+        </div>
+      </div>
+    `;
+  }
+
   function renderSavings() {
     const grid = $('savings-grid');
     if (!grid) return;
@@ -648,6 +714,7 @@
             <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
             <p class="goal-pct">${pct}% complete</p>
           </div>
+          ${renderSavingsChart(g.chart, cur)}
           <div class="goal-forecast">
             <p class="goal-forecast-title">Estimated completion</p>
             <p class="goal-forecast-text">${message}</p>
