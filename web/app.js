@@ -340,10 +340,10 @@
   }
 
   function renderCategoryOptions() {
-    const list = $('category-suggestions');
-    if (list) {
-      list.innerHTML = state.categories.map(c => `<option value="${escapeHtml(c)}"></option>`).join('');
-    }
+    ['category-suggestions', 'edit-category-suggestions'].forEach(id => {
+      const list = $(id);
+      if (list) list.innerHTML = state.categories.map(c => `<option value="${escapeHtml(c)}"></option>`).join('');
+    });
     renderCategoryFilter();
     renderWalletDetailCategoryFilter();
     renderCategorySettings();
@@ -613,6 +613,9 @@
           <p class="tx-meta">${escapeHtml(meta)}</p>
         </div>
         <div class="tx-amount ${amtClass}">${sign}${escapeHtml(fmtMoney(t.amount, currency))}</div>
+        <button class="icon-btn btn-edit-tx" data-id="${escapeHtml(t.id)}" title="Edit" aria-label="Edit transaction">
+          <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 20h4l10-10a2 2 0 0 0-2.8-2.8L5.2 17.2 4 20Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        </button>
       </div>
     `;
   }
@@ -639,9 +642,14 @@
           <td><span class="wallet-pill">${escapeHtml(t.wallet_name || '')}</span></td>
           <td class="align-right"><span class="tx-amount ${cls}">${sign}${escapeHtml(fmtMoney(t.amount, currency))}</span></td>
           <td class="align-right">
-            <button class="icon-btn btn-delete-tx" data-id="${escapeHtml(t.id)}" title="Delete" aria-label="Delete transaction">
-              <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
+            <div class="tx-actions">
+              <button class="icon-btn btn-edit-tx" data-id="${escapeHtml(t.id)}" title="Edit" aria-label="Edit transaction">
+                <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 20h4l10-10a2 2 0 0 0-2.8-2.8L5.2 17.2 4 20Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="icon-btn btn-delete-tx" data-id="${escapeHtml(t.id)}" title="Delete" aria-label="Delete transaction">
+                <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
           </td>
         </tr>
       `;
@@ -659,9 +667,14 @@
             <p class="tx-meta">${escapeHtml(t.category)} · ${escapeHtml(t.wallet_name || '')} · ${escapeHtml(fmtDate(t.occurred_at))}</p>
           </div>
           <div class="tx-amount ${cls}">${sign}${escapeHtml(fmtMoney(t.amount, currency))}</div>
-          <button class="icon-btn btn-delete-tx" data-id="${escapeHtml(t.id)}" aria-label="Delete transaction">
-            <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
+          <div class="tx-actions">
+            <button class="icon-btn btn-edit-tx" data-id="${escapeHtml(t.id)}" aria-label="Edit transaction">
+              <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 20h4l10-10a2 2 0 0 0-2.8-2.8L5.2 17.2 4 20Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+            </button>
+            <button class="icon-btn btn-delete-tx" data-id="${escapeHtml(t.id)}" aria-label="Delete transaction">
+              <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
         </div>
       `;
     }).join('');
@@ -787,9 +800,14 @@
           <td><span class="wallet-pill">${escapeHtml(t.wallet_name || '')}</span></td>
           <td class="align-right"><span class="tx-amount ${cls}">${sign}${escapeHtml(fmtMoney(t.amount, currency))}</span></td>
           <td class="align-right">
-            <button class="icon-btn btn-delete-tx" data-id="${escapeHtml(t.id)}" title="Delete" aria-label="Delete transaction">
-              <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
+            <div class="tx-actions">
+              <button class="icon-btn btn-edit-tx" data-id="${escapeHtml(t.id)}" title="Edit" aria-label="Edit transaction">
+                <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 20h4l10-10a2 2 0 0 0-2.8-2.8L5.2 17.2 4 20Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="icon-btn btn-delete-tx" data-id="${escapeHtml(t.id)}" title="Delete" aria-label="Delete transaction">
+                <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
           </td>
         </tr>
       `;
@@ -807,9 +825,14 @@
             <p class="tx-meta">${escapeHtml(t.category)} · ${escapeHtml(t.wallet_name || '')} · ${escapeHtml(fmtDate(t.occurred_at))}</p>
           </div>
           <div class="tx-amount ${cls}">${sign}${escapeHtml(fmtMoney(t.amount, currency))}</div>
-          <button class="icon-btn btn-delete-tx" data-id="${escapeHtml(t.id)}" aria-label="Delete transaction">
-            <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
+          <div class="tx-actions">
+            <button class="icon-btn btn-edit-tx" data-id="${escapeHtml(t.id)}" aria-label="Edit transaction">
+              <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 20h4l10-10a2 2 0 0 0-2.8-2.8L5.2 17.2 4 20Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+            </button>
+            <button class="icon-btn btn-delete-tx" data-id="${escapeHtml(t.id)}" aria-label="Delete transaction">
+              <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
         </div>
       `;
     }).join('');
@@ -1210,6 +1233,69 @@
       toast(data && data.savings_reversed ? 'Transaction deleted and savings updated.' : 'Transaction deleted and wallet restored.');
     } catch (err) {
       toast(err.message, 'error');
+    }
+  }
+
+  function setEditTxType(type) {
+    const t = type === 'income' ? 'income' : 'expense';
+    $('edit-tx-type').value = t;
+    $$('#edit-tx-type-seg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.value === t));
+  }
+
+  async function openTxEditModal(id) {
+    const err = $('edit-tx-error');
+    err.textContent = '';
+    try {
+      const data = await apiGet('/api/transactions/' + encodeURIComponent(id));
+      const t = data.transaction;
+      $('edit-tx-id').value = t.id;
+      setEditTxType(t.type);
+      $('edit-tx-amount').value = t.amount;
+      $('edit-tx-category').value = t.category || '';
+      $('edit-tx-wallet').innerHTML = state.wallets.map(w =>
+        `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)} (${escapeHtml(w.currency || state.currency)})</option>`
+      ).join('');
+      $('edit-tx-wallet').value = t.wallet_id;
+      $('edit-tx-date').value = toLocalInputValue(t.occurred_at);
+      $('edit-tx-note').value = t.note || '';
+      $('tx-edit-modal').classList.remove('hidden');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  }
+
+  async function handleEditTxSubmit(e) {
+    e.preventDefault();
+    const err = $('edit-tx-error');
+    err.textContent = '';
+    const id = $('edit-tx-id').value;
+    const amount = Number($('edit-tx-amount').value);
+    const category = $('edit-tx-category').value.trim();
+    const wallet_id = $('edit-tx-wallet').value;
+    const dateVal = $('edit-tx-date').value;
+    if (!Number.isFinite(amount) || amount <= 0) { err.textContent = 'Enter a positive amount.'; return; }
+    if (!category) { err.textContent = 'Category is required.'; return; }
+    if (!wallet_id) { err.textContent = 'Choose a wallet.'; return; }
+
+    const btn = $('edit-tx-save-btn');
+    btn.disabled = true;
+    try {
+      await apiPatch('/api/transactions/' + encodeURIComponent(id), {
+        type: $('edit-tx-type').value,
+        amount,
+        category,
+        wallet_id,
+        note: $('edit-tx-note').value.trim(),
+        occurred_at: dateVal ? new Date(dateVal).toISOString() : undefined,
+      });
+      closeModal('tx-edit-modal');
+      await loadAll();
+      if (state.currentPage === 'wallet-detail') await loadWalletDetail();
+      toast('Transaction updated and wallet balance adjusted.');
+    } catch (e2) {
+      err.textContent = e2.message;
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -1754,15 +1840,24 @@
     $('wallet-detail-back').addEventListener('click', () => navigateTo('wallets'));
     $('wallet-detail-category').addEventListener('change', loadWalletDetail);
 
-    // Transactions delete (table + mobile, plus wallet detail)
-    ['page-transactions', 'page-wallet-detail'].forEach(id => {
+    // Transactions edit & delete (table + mobile, wallet detail, dashboard recent)
+    ['page-transactions', 'page-wallet-detail', 'recent-tx-list'].forEach(id => {
       const page = $(id);
       if (!page) return;
       page.addEventListener('click', (e) => {
-        const btn = e.target.closest('.btn-delete-tx');
-        if (btn) handleDeleteTransaction(btn.dataset.id);
+        const editBtn = e.target.closest('.btn-edit-tx');
+        const delBtn = e.target.closest('.btn-delete-tx');
+        if (editBtn) openTxEditModal(editBtn.dataset.id);
+        else if (delBtn) handleDeleteTransaction(delBtn.dataset.id);
       });
     });
+    $$('#edit-tx-type-seg .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => setEditTxType(btn.dataset.value));
+    });
+    $('tx-edit-form').addEventListener('submit', handleEditTxSubmit);
+    $('tx-edit-modal-close').addEventListener('click', () => closeModal('tx-edit-modal'));
+    $('tx-edit-modal-backdrop').addEventListener('click', () => closeModal('tx-edit-modal'));
+    $('edit-tx-cancel-btn').addEventListener('click', () => closeModal('tx-edit-modal'));
 
     // Savings
     $('add-goal-btn').addEventListener('click', () => openGoalModal(null));
@@ -1858,6 +1953,7 @@
         if (!$('contrib-modal').classList.contains('hidden')) closeModal('contrib-modal');
         if (!$('fin-record-modal').classList.contains('hidden')) closeModal('fin-record-modal');
         if (!$('fin-payment-modal').classList.contains('hidden')) closeModal('fin-payment-modal');
+        if (!$('tx-edit-modal').classList.contains('hidden')) closeModal('tx-edit-modal');
       }
     });
   }

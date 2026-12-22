@@ -811,6 +811,13 @@ code {
 }
 .tx-amount-expense { color: var(--ink-soft); }
 .tx-amount-income { color: var(--teal); }
+.tx-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.tx-actions .icon-btn { width: 30px; height: 30px; }
+.tx-actions .icon-btn svg { width: 14px; height: 14px; }
 
 .tx-filters { display: flex; gap: 10px; flex-wrap: wrap; }
 .tx-table-wrap { overflow-x: auto; }

@@ -48,6 +48,7 @@ export default {
       if (path === '/api/transactions' && request.method === 'POST') return await createTransaction(request, env, cors);
       const txMatch = path.match(/^\/api\/transactions\/([^/]+)$/);
       if (txMatch) {
+        if (request.method === 'PATCH') return await updateTransaction(txMatch[1], request, env, cors);
         if (request.method === 'DELETE') return await deleteTransaction(txMatch[1], env, cors);
         if (request.method === 'GET') return await getTransaction(txMatch[1], env, cors);
       }
@@ -337,6 +338,47 @@ async function createTransaction(request, env, cors) {
     `SELECT t.*, w.name as wallet_name FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.id=?`
   ).bind(id).first();
   return json({ transaction: tx, wallet_balance: newBalance }, 201, cors);
+}
+
+async function updateTransaction(id, request, env, cors) {
+  const old = await env.DB.prepare(`SELECT * FROM transactions WHERE id = ?`).bind(id).first();
+  if (!old) return json({ error: 'Transaction not found' }, 404, cors);
+  const body = await readJson(request);
+
+  const type = body.type !== undefined ? normalizeType(body.type) : old.type;
+  const amount = body.amount !== undefined ? Math.abs(num(body.amount, NaN)) : num(old.amount, NaN);
+  if (!Number.isFinite(amount) || amount <= 0) return json({ error: 'amount must be a positive number' }, 400, cors);
+  const category = body.category !== undefined ? (sanitizeText(body.category, 60) || 'Other') : old.category;
+  const note = body.note !== undefined ? sanitizeText(body.note, 300) : old.note;
+  const occurred_at = body.occurred_at !== undefined ? normalizeDate(body.occurred_at) : old.occurred_at;
+  const wallet_id = body.wallet_id !== undefined ? String(body.wallet_id || '') : old.wallet_id;
+  if (!wallet_id) return json({ error: 'wallet_id is required' }, 400, cors);
+  if (!(await getWalletById(env, wallet_id))) return json({ error: 'Wallet not found' }, 404, cors);
+
+  const linked = await env.DB.prepare(`SELECT * FROM savings_contributions WHERE transaction_id = ?`).bind(id).first();
+  if (linked && type !== old.type) {
+    return json({ error: 'Type cannot be changed on a transaction linked to a savings contribution' }, 400, cors);
+  }
+
+  const oldDelta = old.type === 'income' ? num(old.amount, 0) : -num(old.amount, 0);
+  const newDelta = type === 'income' ? amount : -amount;
+  const statements = [
+    env.DB.prepare(
+      `UPDATE transactions SET wallet_id=?, type=?, amount=?, category=?, note=?, occurred_at=? WHERE id=?`
+    ).bind(wallet_id, type, amount, category, note, occurred_at, id),
+    ...(await walletUpdateStmts(env, [[old.wallet_id, -oldDelta], [wallet_id, newDelta]])),
+  ];
+  if (linked && (amount !== num(old.amount, 0) || wallet_id !== old.wallet_id)) {
+    statements.push(env.DB.prepare(`UPDATE savings_contributions SET amount=?, wallet_id=? WHERE id=?`)
+      .bind(amount, wallet_id, linked.id));
+  }
+  await env.DB.batch(statements);
+  if (linked) await recalcGoal(env, linked.goal_id);
+
+  const tx = await env.DB.prepare(
+    `SELECT t.*, w.name as wallet_name FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.id=?`
+  ).bind(id).first();
+  return json({ transaction: tx }, 200, cors);
 }
 
 async function deleteTransaction(id, env, cors) {
