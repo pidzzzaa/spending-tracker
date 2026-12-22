@@ -888,11 +888,11 @@
   }
 
   async function handleDeleteTransaction(id) {
-    if (!confirm('Delete this transaction? The wallet balance will be adjusted.')) return;
+    if (!confirm('Delete this transaction? The wallet balance will be restored. If this was a savings contribution, that savings entry will be reversed too.')) return;
     try {
-      await apiDelete('/api/transactions/' + encodeURIComponent(id));
-      toast('Transaction deleted.');
+      const data = await apiDelete('/api/transactions/' + encodeURIComponent(id));
       await loadAll();
+      toast(data && data.savings_reversed ? 'Transaction deleted and savings updated.' : 'Transaction deleted and wallet restored.');
     } catch (err) {
       toast(err.message, 'error');
     }

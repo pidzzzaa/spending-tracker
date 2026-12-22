@@ -316,19 +316,32 @@ async function createTransaction(request, env, cors) {
 async function deleteTransaction(id, env, cors) {
   const tx = await env.DB.prepare(`SELECT * FROM transactions WHERE id = ?`).bind(id).first();
   if (!tx) return json({ error: 'Transaction not found' }, 404, cors);
-  const wallet = await env.DB.prepare(`SELECT * FROM wallets WHERE id = ?`).bind(tx.wallet_id).first();
-  // reverse the effect
-  if (wallet) {
-    const delta = tx.type === 'income' ? -num(tx.amount) : num(tx.amount);
-    const newBalance = num(wallet.current_balance, 0) + delta;
-    await env.DB.batch([
-      env.DB.prepare(`DELETE FROM transactions WHERE id = ?`).bind(id),
-      env.DB.prepare(`UPDATE wallets SET current_balance = ? WHERE id = ?`).bind(newBalance, wallet.id),
-    ]);
-    return json({ ok: true, wallet_balance: newBalance }, 200, cors);
+
+  const linkedContrib = await env.DB.prepare(
+    `SELECT id, goal_id FROM savings_contributions WHERE transaction_id = ?`
+  ).bind(id).first();
+
+  const statements = [env.DB.prepare(`DELETE FROM transactions WHERE id = ?`).bind(id)];
+  let walletBalance = null;
+
+  if (tx.wallet_id) {
+    const wallet = await env.DB.prepare(`SELECT current_balance FROM wallets WHERE id = ?`).bind(tx.wallet_id).first();
+    if (wallet) {
+      const delta = tx.type === 'income' ? -num(tx.amount, 0) : num(tx.amount, 0);
+      walletBalance = num(wallet.current_balance, 0) + delta;
+      statements.push(env.DB.prepare(`UPDATE wallets SET current_balance = ? WHERE id = ?`).bind(walletBalance, tx.wallet_id));
+    }
   }
-  await env.DB.prepare(`DELETE FROM transactions WHERE id = ?`).bind(id).run();
-  return json({ ok: true }, 200, cors);
+
+  if (linkedContrib) {
+    statements.push(env.DB.prepare(`DELETE FROM savings_contributions WHERE id = ?`).bind(linkedContrib.id));
+  }
+
+  await env.DB.batch(statements);
+
+  if (linkedContrib) await recalcGoal(env, linkedContrib.goal_id);
+
+  return json({ ok: true, wallet_balance: walletBalance, savings_reversed: Boolean(linkedContrib) }, 200, cors);
 }
 
 /* -------------------- dashboard -------------------- */
