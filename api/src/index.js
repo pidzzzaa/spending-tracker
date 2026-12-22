@@ -526,20 +526,64 @@ function normalizeParsed(p, wallets) {
   return out;
 }
 
-async function callGroq(env, apiKey, system, user) {
-  const model = env.AI_MODEL || 'llama-3.3-70b-versatile';
+// Groq exposes different models to different accounts. Ask the API which models
+// this key can use, then try them in order instead of relying on one hardcoded id.
+let groqModelsCache = null;
+let cachedGroqModel = null;
+
+const GROQ_PREFERRED_MODELS = [
+  'llama-3.1-8b-instant',
+  'llama-3.3-70b-versatile',
+  'openai/gpt-oss-20b',
+  'openai/gpt-oss-120b',
+  'llama-4-scout',
+  'llama-4-maverick',
+  'qwen/qwen3-32b',
+  'moonshotai/kimi-k2-instruct',
+  'gemma2-9b-it',
+];
+
+async function groqModelCandidates(env, apiKey) {
+  const configured = env.AI_MODEL && env.AI_MODEL !== 'auto' ? [env.AI_MODEL] : [];
+  let available = [];
+  try {
+    if (!groqModelsCache) {
+      const resp = await fetch('https://api.groq.com/openai/v1/models', {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        available = (data?.data || [])
+          .map(m => m.id)
+          .filter(id => typeof id === 'string' && !/(embed|whisper|tts|transcrib|guard)/i.test(id));
+        groqModelsCache = available;
+      }
+    } else {
+      available = groqModelsCache;
+    }
+  } catch {}
+  const ordered = [
+    ...configured,
+    ...GROQ_PREFERRED_MODELS.filter(m => available.includes(m)),
+    ...available,
+  ];
+  return [...new Set(ordered)];
+}
+
+async function groqChat(apiKey, model, system, user, jsonMode) {
+  const body = {
+    model,
+    temperature: 0.1,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
+  };
+  if (jsonMode) body.response_format = { type: 'json_object' };
   const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-    body: JSON.stringify({
-      model,
-      temperature: 0.1,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-    }),
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify(body),
   });
   const data = await resp.json();
   if (!resp.ok) throw new Error(data?.error?.message || JSON.stringify(data));
@@ -547,8 +591,32 @@ async function callGroq(env, apiKey, system, user) {
   return safeJsonParse(content);
 }
 
+async function callGroq(env, apiKey, system, user) {
+  const candidates = await groqModelCandidates(env, apiKey);
+  let lastError = null;
+  for (const model of candidates) {
+    for (const jsonMode of [true, false]) {
+      try {
+        const parsed = await groqChat(apiKey, model, system, user, jsonMode);
+        cachedGroqModel = model;
+        return parsed;
+      } catch (e) {
+        lastError = e;
+        const msg = String(e?.message || e);
+        // Model unsupported/inaccessible: try the next model.
+        if (/does not exist|do not have access|not found|model.*not|invalid.*model/i.test(msg)) break;
+        // Some models reject json mode; retry the same model without it.
+        if (/response_format|json_object|not supported|unsupported/i.test(msg)) continue;
+        // Auth/rate-limit/network errors should not be masked by model fallback.
+        throw e;
+      }
+    }
+  }
+  throw lastError || new Error('No available Groq model');
+}
+
 async function callGemini(env, apiKey, system, user) {
-  const model = env.AI_MODEL || 'gemini-1.5-flash';
+  const model = env.AI_MODEL && env.AI_MODEL !== 'auto' ? env.AI_MODEL : 'gemini-1.5-flash';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const resp = await fetch(url, {
     method: 'POST',

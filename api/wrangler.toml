@@ -16,5 +16,6 @@ migrations_dir = "migrations"
 ALLOWED_ORIGINS = "https://pidzzzaa.github.io,http://localhost:5173,http://127.0.0.1:5173"
 # Default AI provider: "groq" or "gemini" (can also be set as a secret)
 AI_PROVIDER = "groq"
-# Groq model (free tier). If this model is unavailable, check https://console.groq.com/docs/models
-AI_MODEL = "llama-3.3-70b-versatile"
+# "auto" lets the Worker detect which Groq models your API key can access.
+# You can pin a specific model here if you prefer.
+AI_MODEL = "auto"
