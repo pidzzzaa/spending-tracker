@@ -738,6 +738,22 @@
 
   function closeModal(id) { $(id).classList.add('hidden'); }
 
+  function shiftDate(base, offset) {
+    const d = base ? new Date(base) : new Date();
+    const out = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, 0, 0, 0);
+    const m = String(offset || '').match(/^(\d+)([wm])$/);
+    if (!m) return out;
+    const n = Number(m[1]);
+    if (m[2] === 'w') out.setDate(out.getDate() + (n * 7));
+    if (m[2] === 'm') out.setMonth(out.getMonth() + n);
+    return out;
+  }
+
+  function dateInputValue(d) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
   function openGoalModal(goal) {
     $('goal-error').textContent = '';
     if (goal) {
@@ -1276,6 +1292,16 @@
     $('goal-modal-backdrop').addEventListener('click', () => closeModal('goal-modal'));
     $('goal-cancel-btn').addEventListener('click', () => closeModal('goal-modal'));
     $('goal-form').addEventListener('submit', handleGoalSubmit);
+    const goalDateShortcuts = $('goal-date-shortcuts');
+    if (goalDateShortcuts) {
+      goalDateShortcuts.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-goal-date]');
+        if (!btn) return;
+        const v = btn.dataset.goalDate;
+        if (v === 'clear') { $('goal-date').value = ''; return; }
+        $('goal-date').value = dateInputValue(shiftDate(new Date(), v));
+      });
+    }
     $('contrib-modal-close').addEventListener('click', () => closeModal('contrib-modal'));
     $('contrib-modal-backdrop').addEventListener('click', () => closeModal('contrib-modal'));
     $('contrib-cancel-btn').addEventListener('click', () => closeModal('contrib-modal'));

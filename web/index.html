@@ -532,6 +532,14 @@
         <div class="form-row">
           <label class="field-label" for="goal-date">Target date (optional)</label>
           <input id="goal-date" type="date" class="input" />
+          <div class="date-shortcuts" id="goal-date-shortcuts" aria-label="Target date shortcuts">
+            <button type="button" class="chip-btn" data-goal-date="1w">+1 week</button>
+            <button type="button" class="chip-btn" data-goal-date="2w">+2 weeks</button>
+            <button type="button" class="chip-btn" data-goal-date="1m">+1 month</button>
+            <button type="button" class="chip-btn" data-goal-date="3m">+3 months</button>
+            <button type="button" class="chip-btn" data-goal-date="6m">+6 months</button>
+            <button type="button" class="chip-btn chip-btn-muted" data-goal-date="clear">Clear</button>
+          </div>
         </div>
         <p id="goal-error" class="form-error"></p>
         <div class="modal-actions">

@@ -267,6 +267,24 @@ code {
   font-size: 12px;
   color: var(--ink-soft);
 }
+.date-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.chip-btn {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-muted);
+  border-radius: 999px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+.chip-btn:hover { background: var(--hover); color: var(--ink); }
+.chip-btn-muted { color: var(--ink-soft); }
 .form-error {
   min-height: 1.2em;
   font-size: 13px;
