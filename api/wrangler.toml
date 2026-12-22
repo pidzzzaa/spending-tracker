@@ -13,8 +13,8 @@ migrations_dir = "migrations"
 [vars]
 # Comma-separated origins allowed to call the API (your GitHub Pages URL).
 # Example: "https://<user>.github.io,http://localhost:5173"
-ALLOWED_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+ALLOWED_ORIGINS = "https://pidzzzaa.github.io,http://localhost:5173,http://127.0.0.1:5173"
 # Default AI provider: "groq" or "gemini" (can also be set as a secret)
 AI_PROVIDER = "groq"
-# Groq model (free tier)
-AI_MODEL = "llama-3.1-8b-instant"
+# Groq model (free tier). If this model is unavailable, check https://console.groq.com/docs/models
+AI_MODEL = "llama-3.3-70b-versatile"

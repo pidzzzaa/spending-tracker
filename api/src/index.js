@@ -527,7 +527,7 @@ function normalizeParsed(p, wallets) {
 }
 
 async function callGroq(env, apiKey, system, user) {
-  const model = env.AI_MODEL || 'llama-3.1-8b-instant';
+  const model = env.AI_MODEL || 'llama-3.3-70b-versatile';
   const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
