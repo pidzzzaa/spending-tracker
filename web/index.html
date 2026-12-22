@@ -11,6 +11,17 @@
   <link rel="icon" href="icons/icon-192.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icons/icon-192.svg" />
   <link rel="stylesheet" href="styles.css" />
+  <script>
+    (function () {
+      try {
+        var pref = localStorage.getItem('st_theme') || 'system';
+        var dark = pref === 'dark' || (pref === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', dark ? '#141F13' : '#D2D5CE');
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <div class="ambient ambient-a"></div>
@@ -65,6 +76,14 @@
         <button class="nav-item" data-page="wallets">
           <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h13A2.5 2.5 0 0 1 21 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5v-9Z" stroke="currentColor" stroke-width="1.7"/><path d="M16 12h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           <span>Wallets</span>
+        </button>
+        <button class="nav-item" data-page="savings">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 2"/><path d="M12 9v6m-2.5-3.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span>Savings</span>
+        </button>
+        <button class="nav-item" data-page="settings">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-1.9 1.9-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5v.2h-2.7v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1-1.9-1.9.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H4v-2.7h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1 1.9-1.9.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V4h2.7v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1 1.9 1.9-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H20v2.7h-.2a1.6 1.6 0 0 0-1.5 1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+          <span>Settings</span>
         </button>
       </nav>
       <div class="sidebar-foot">
@@ -316,6 +335,25 @@
           </div>
         </section>
 
+        <!-- SAVINGS -->
+        <section id="page-savings" class="page">
+          <div class="panel">
+            <div class="panel-head panel-head-wrap">
+              <div>
+                <p class="panel-eyebrow">Goals</p>
+                <h3 class="panel-title">Savings targets</h3>
+              </div>
+              <button class="btn btn-primary" id="add-goal-btn">
+                <svg viewBox="0 0 24 24" fill="none" width="18" height="18"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                <span>New goal</span>
+              </button>
+            </div>
+            <div class="savings-grid" id="savings-grid">
+              <p class="empty-hint">No savings goals yet. Set a target to start tracking your pace.</p>
+            </div>
+          </div>
+        </section>
+
         <!-- WALLETS -->
         <section id="page-wallets" class="page">
           <div class="panel">
@@ -333,12 +371,28 @@
               <p class="empty-hint">No wallets yet. Create one to start tracking.</p>
             </div>
           </div>
+        </section>
 
+        <!-- SETTINGS -->
+        <section id="page-settings" class="page">
           <div class="panel panel-settings">
             <div class="panel-head">
               <div>
                 <p class="panel-eyebrow">Preferences</p>
                 <h3 class="panel-title">Settings</h3>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div>
+                <p class="settings-label">Appearance</p>
+                <p class="settings-desc">Choose Light, Dark, or follow your device.</p>
+              </div>
+              <div class="settings-control">
+                <div class="segmented theme-segmented" id="theme-seg">
+                  <button type="button" class="seg-btn" data-theme-value="light">Light</button>
+                  <button type="button" class="seg-btn" data-theme-value="dark">Dark</button>
+                  <button type="button" class="seg-btn" data-theme-value="system">System</button>
+                </div>
               </div>
             </div>
             <div class="settings-row">
@@ -410,6 +464,14 @@
         <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h13A2.5 2.5 0 0 1 21 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5v-9Z" stroke="currentColor" stroke-width="1.7"/><path d="M16 12h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         <span>Wallets</span>
       </button>
+      <button class="mobile-nav-item" data-page="savings">
+        <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="5.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 2"/><path d="M12 9v6m-2.5-3.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <span>Savings</span>
+      </button>
+      <button class="mobile-nav-item" data-page="settings">
+        <svg viewBox="0 0 24 24" fill="none" width="22" height="22"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.7"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-1.9 1.9-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5v.2h-2.7v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1-1.9-1.9.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H4v-2.7h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1 1.9-1.9.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V4h2.7v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1 1.9 1.9-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H20v2.7h-.2a1.6 1.6 0 0 0-1.5 1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+        <span>Settings</span>
+      </button>
     </nav>
   </div>
 
@@ -442,6 +504,78 @@
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" id="wallet-cancel-btn">Cancel</button>
           <button type="submit" class="btn btn-primary" id="wallet-save-btn">Save wallet</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Savings goal modal -->
+  <div id="goal-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="goal-modal-title">
+    <div class="modal-backdrop" id="goal-modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="goal-modal-title">New savings goal</h3>
+        <button class="icon-btn" id="goal-modal-close" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <form id="goal-form" class="modal-body">
+        <input type="hidden" id="goal-id" />
+        <div class="form-row">
+          <label class="field-label" for="goal-name">Goal name</label>
+          <input id="goal-name" type="text" class="input" placeholder="e.g. Emergency fund, New phone" required />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="goal-target">Target amount</label>
+          <input id="goal-target" type="number" step="0.01" min="0.01" class="input" placeholder="10000" required />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="goal-date">Target date (optional)</label>
+          <input id="goal-date" type="date" class="input" />
+        </div>
+        <p id="goal-error" class="form-error"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="goal-cancel-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="goal-save-btn">Save goal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Savings contribution modal -->
+  <div id="contrib-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="contrib-modal-title">
+    <div class="modal-backdrop" id="contrib-modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="contrib-modal-title">Add to savings</h3>
+        <button class="icon-btn" id="contrib-modal-close" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <form id="contrib-form" class="modal-body">
+        <input type="hidden" id="contrib-goal-id" />
+        <p id="contrib-goal-name" class="settings-desc"></p>
+        <div class="form-row">
+          <label class="field-label" for="contrib-amount">Amount</label>
+          <input id="contrib-amount" type="number" step="0.01" min="0.01" class="input" placeholder="500" required />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="contrib-wallet">Deduct from wallet (optional)</label>
+          <select id="contrib-wallet" class="select"></select>
+          <p class="field-hint">Choose "Outside wallet" if this money wasn't in a tracked wallet.</p>
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="contrib-date">Date &amp; time</label>
+          <input id="contrib-date" type="datetime-local" class="input" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="contrib-note">Note (optional)</label>
+          <input id="contrib-note" type="text" class="input" placeholder="e.g. Weekly deposit" />
+        </div>
+        <p id="contrib-error" class="form-error"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="contrib-cancel-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="contrib-save-btn">Add money</button>
         </div>
       </form>
     </div>

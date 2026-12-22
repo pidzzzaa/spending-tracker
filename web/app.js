@@ -16,26 +16,36 @@
     selectedWalletId: localStorage.getItem('st_wallet_filter') || '',
     periodDays: 30,
     pendingParse: null,
+    themePref: localStorage.getItem('st_theme') || 'system',
+    goals: [],
   };
 
   const $ = (id) => document.getElementById(id);
   const $$ = (sel, ctx = document) => Array.from(ctx.querySelectorAll(sel));
 
-  const CATEGORY_COLORS = {
-    Food: '#4D594B',
-    Transport: '#717C6E',
-    Bills: '#90998D',
-    Shopping: '#141F13',
-    Health: '#717C6E',
-    Entertainment: '#4D594B',
-    Groceries: '#90998D',
-    Education: '#141F13',
-    Travel: '#717C6E',
-    Personal: '#4D594B',
-    Income: '#141F13',
-    Other: '#90998D',
+  const CHART_VARS = {
+    Food: '--chart-1',
+    Transport: '--chart-2',
+    Bills: '--chart-3',
+    Shopping: '--chart-4',
+    Health: '--chart-2',
+    Entertainment: '--chart-1',
+    Groceries: '--chart-3',
+    Education: '--chart-4',
+    Travel: '--chart-2',
+    Personal: '--chart-1',
+    Income: '--chart-4',
+    Other: '--chart-3',
   };
-  const PALETTE = ['#141F13', '#4D594B', '#717C6E', '#90998D', '#D2D5CE'];
+
+  function cssVar(name, fallback) {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return value || fallback;
+  }
+
+  function chartColor(category, index) {
+    return cssVar(CHART_VARS[category] || `--chart-${(index % 5) + 1}`, '#4D594B');
+  }
 
   // -------------------- Helpers --------------------
   function apiBase() {
@@ -54,8 +64,9 @@
 
   function fmtDate(iso) {
     if (!iso) return '';
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return iso;
+    const raw = String(iso);
+    const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw + 'T00:00:00' : raw);
+    if (isNaN(d.getTime())) return raw;
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
@@ -95,6 +106,26 @@
   }
 
   function setFooterStatus(msg) { $('footer-status').textContent = msg; }
+
+  // -------------------- Theme --------------------
+  function applyTheme() {
+    const pref = ['light', 'dark'].includes(state.themePref) ? state.themePref : 'system';
+    const dark = pref === 'dark' || (pref === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', dark ? '#141F13' : '#D2D5CE');
+    $$('#theme-seg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.themeValue === pref));
+    if (state.dashboard) {
+      const cur = (state.wallets.find(w => w.id === state.selectedWalletId)?.currency) || state.currency;
+      renderPie(state.dashboard.by_category || [], state.dashboard.total_spent || 0, cur);
+    }
+  }
+
+  function setTheme(pref) {
+    state.themePref = pref;
+    localStorage.setItem('st_theme', pref);
+    applyTheme();
+  }
 
   // -------------------- API --------------------
   async function api(path, opts = {}) {
@@ -178,7 +209,7 @@
   async function loadAll() {
     setFooterStatus('Syncing...');
     try {
-      await Promise.all([loadWallets(), loadDashboard(), loadTransactions()]);
+      await Promise.all([loadWallets(), loadDashboard(), loadTransactions(), loadSavings()]);
       setFooterStatus('Synced with your database.');
     } catch (err) {
       console.error(err);
@@ -236,6 +267,8 @@
     transactions: { title: 'Transactions', eyebrow: 'Ledger' },
     add: { title: 'Add expense', eyebrow: 'New entry' },
     wallets: { title: 'Wallets', eyebrow: 'Accounts' },
+    savings: { title: 'Savings', eyebrow: 'Goals' },
+    settings: { title: 'Settings', eyebrow: 'Preferences' },
   };
 
   function navigateTo(page) {
@@ -338,7 +371,7 @@
     badge.textContent = fmtMoney(total, currency);
 
     if (!byCategory.length || total <= 0) {
-      chart.style.background = 'conic-gradient(#D2D5CE 0deg 360deg)';
+      chart.style.background = `conic-gradient(${cssVar('--chart-empty', '#D2D5CE')} 0deg 360deg)`;
       legend.innerHTML = '<p class="empty-hint">No expenses in this period.</p>';
       return;
     }
@@ -349,7 +382,7 @@
       const start = (acc / total) * 360;
       acc += val;
       const end = (acc / total) * 360;
-      const color = CATEGORY_COLORS[c.category] || PALETTE[i % PALETTE.length];
+      const color = chartColor(c.category, i);
       return { ...c, color, start, end, pct: total ? (val / total) * 100 : 0 };
     });
     const gradient = stops.map(s => `${s.color} ${s.start}deg ${s.end}deg`).join(', ');
@@ -554,6 +587,187 @@
   function num(value) {
     const n = Number(value);
     return Number.isFinite(n) ? n : 0;
+  }
+
+  // -------------------- Savings --------------------
+  async function loadSavings() {
+    const data = await apiGet('/api/savings');
+    state.goals = data.goals || [];
+    renderSavings();
+  }
+
+  function renderSavings() {
+    const grid = $('savings-grid');
+    if (!grid) return;
+    if (!state.goals.length) {
+      grid.innerHTML = '<p class="empty-hint">No savings goals yet. Set a target to start tracking your pace.</p>';
+      return;
+    }
+    grid.innerHTML = state.goals.map(g => {
+      const cur = g.currency || state.currency;
+      const pct = g.target_amount > 0 ? Math.min(100, Math.round((g.current_amount / g.target_amount) * 100)) : 0;
+      const f = g.forecast || {};
+      const message = f.status === 'completed'
+        ? `Target reached!${f.completed_at ? ' Completed on ' + escapeHtml(fmtDate(f.completed_at)) + '.' : ''}`
+        : (f.message || 'Add money to estimate when you will reach this target.');
+      const contribs = (g.contributions || []).slice(0, 5);
+      const contribHtml = contribs.length
+        ? contribs.map(c => `
+            <div class="goal-contrib-row">
+              <span>${escapeHtml(fmtDate(c.occurred_at))}${c.wallet_name ? ' · ' + escapeHtml(c.wallet_name) : ' · Outside wallet'}${c.note ? ' · ' + escapeHtml(c.note) : ''}</span>
+              <span class="goal-contrib-amount">+${escapeHtml(fmtMoney(c.amount, cur))}
+                <button type="button" class="icon-btn btn-delete-contrib" data-id="${escapeHtml(c.id)}" title="Remove contribution" aria-label="Remove contribution" style="width:24px;height:24px;margin-left:6px">
+                  <svg viewBox="0 0 24 24" fill="none" width="13" height="13"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                </button>
+              </span>
+            </div>
+          `).join('')
+        : '<p class="empty-hint" style="font-size:12px">No contributions yet.</p>';
+
+      return `
+        <div class="goal-card">
+          <div class="goal-card-top">
+            <div>
+              <p class="goal-name">${escapeHtml(g.name)}</p>
+              <p class="goal-date">${g.target_date ? 'Target date: ' + escapeHtml(fmtDate(g.target_date)) : 'No deadline set'}</p>
+            </div>
+            <div class="goal-actions">
+              <button class="icon-btn btn-edit-goal" data-id="${escapeHtml(g.id)}" title="Edit goal" aria-label="Edit goal">
+                <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 20h4l10-10a2 2 0 0 0-2.8-2.8L5.2 17.2 4 20Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="icon-btn btn-delete-goal" data-id="${escapeHtml(g.id)}" title="Delete goal" aria-label="Delete goal">
+                <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M4 7h16m-10 4v6m4-6v6M9 7V4h6v3m-8 0 1 13h8l1-13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="goal-amounts">
+            <span class="goal-current">${escapeHtml(fmtMoney(g.current_amount, cur))}</span>
+            <span class="goal-target">of ${escapeHtml(fmtMoney(g.target_amount, cur))}</span>
+          </div>
+          <div>
+            <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+            <p class="goal-pct">${pct}% complete</p>
+          </div>
+          <div class="goal-forecast">
+            <p class="goal-forecast-title">Estimated completion</p>
+            <p class="goal-forecast-text">${message}</p>
+          </div>
+          <div class="goal-stats">
+            <span>Last ${f.count || 0} contribution(s)</span>
+            <span>Avg: ${f.avg_amount ? escapeHtml(fmtMoney(f.avg_amount, cur)) : '—'}</span>
+            <span>Pace: ${f.pace_per_week ? escapeHtml(fmtMoney(f.pace_per_week, cur)) + '/week' : '—'}</span>
+          </div>
+          <div class="goal-contribs">
+            <p class="goal-contribs-title">Recent savings</p>
+            ${contribHtml}
+          </div>
+          <div class="goal-card-foot">
+            <button type="button" class="btn btn-primary btn-sm btn-add-contrib" data-id="${escapeHtml(g.id)}">Add money</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function closeModal(id) { $(id).classList.add('hidden'); }
+
+  function openGoalModal(goal) {
+    $('goal-error').textContent = '';
+    if (goal) {
+      $('goal-modal-title').textContent = 'Edit savings goal';
+      $('goal-id').value = goal.id;
+      $('goal-name').value = goal.name;
+      $('goal-target').value = goal.target_amount;
+      $('goal-date').value = goal.target_date ? String(goal.target_date).slice(0, 10) : '';
+    } else {
+      $('goal-modal-title').textContent = 'New savings goal';
+      $('goal-id').value = '';
+      $('goal-name').value = '';
+      $('goal-target').value = '';
+      $('goal-date').value = '';
+    }
+    $('goal-modal').classList.remove('hidden');
+  }
+
+  async function handleGoalSubmit(e) {
+    e.preventDefault();
+    const id = $('goal-id').value;
+    const body = {
+      name: $('goal-name').value.trim(),
+      target_amount: Number($('goal-target').value),
+      target_date: $('goal-date').value || null,
+    };
+    if (!body.name || !Number.isFinite(body.target_amount) || body.target_amount <= 0) {
+      $('goal-error').textContent = 'Enter a name and a positive target amount.';
+      return;
+    }
+    $('goal-error').textContent = '';
+    try {
+      if (id) await apiPatch('/api/savings/' + encodeURIComponent(id), body);
+      else await apiPost('/api/savings', body);
+      closeModal('goal-modal');
+      await loadSavings();
+      toast(id ? 'Goal updated.' : 'Savings goal created.');
+    } catch (err) {
+      $('goal-error').textContent = err.message;
+    }
+  }
+
+  async function handleDeleteGoal(id) {
+    if (!confirm('Delete this savings goal and its contribution history? Wallet balances will not be reversed.')) return;
+    try {
+      await apiDelete('/api/savings/' + encodeURIComponent(id));
+      await loadSavings();
+      toast('Goal deleted.');
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  function openContribModal(goalId) {
+    const goal = state.goals.find(g => g.id === goalId);
+    if (!goal) return;
+    $('contrib-error').textContent = '';
+    $('contrib-goal-id').value = goal.id;
+    $('contrib-goal-name').textContent = 'Goal: ' + goal.name;
+    $('contrib-amount').value = '';
+    $('contrib-note').value = '';
+    $('contrib-date').value = toLocalInputValue(new Date().toISOString());
+    $('contrib-wallet').innerHTML = '<option value="">Outside wallet (no wallet deducted)</option>' +
+      state.wallets.map(w => `<option value="${escapeHtml(w.id)}">${escapeHtml(w.name)} (${escapeHtml(w.currency || state.currency)})</option>`).join('');
+    $('contrib-modal').classList.remove('hidden');
+  }
+
+  async function handleContribSubmit(e) {
+    e.preventDefault();
+    const goalId = $('contrib-goal-id').value;
+    const amount = Number($('contrib-amount').value);
+    if (!goalId || !Number.isFinite(amount) || amount <= 0) {
+      $('contrib-error').textContent = 'Enter a positive amount.';
+      return;
+    }
+    const body = {
+      amount,
+      wallet_id: $('contrib-wallet').value || null,
+      note: $('contrib-note').value.trim(),
+      occurred_at: $('contrib-date').value ? new Date($('contrib-date').value).toISOString() : new Date().toISOString(),
+    };
+    $('contrib-error').textContent = '';
+    try {
+      await apiPost('/api/savings/' + encodeURIComponent(goalId) + '/contributions', body);
+      closeModal('contrib-modal');
+      await loadAll();
+      toast('Added to savings.');
+    } catch (err) {
+      $('contrib-error').textContent = err.message;
+    }
+  }
+
+  async function handleDeleteContrib(id) {
+    if (!confirm('Remove this savings contribution? Any linked wallet deduction will be reversed.')) return;
+    try {
+      await apiDelete('/api/savings/contributions/' + encodeURIComponent(id));
+      await loadAll();
+      toast('Contribution removed.');
+    } catch (err) { toast(err.message, 'error'); }
   }
 
   // -------------------- Wallet modal --------------------
@@ -977,7 +1191,33 @@
       if (btn) handleDeleteTransaction(btn.dataset.id);
     });
 
+    // Savings
+    $('add-goal-btn').addEventListener('click', () => openGoalModal(null));
+    $('savings-grid').addEventListener('click', (e) => {
+      const addBtn = e.target.closest('.btn-add-contrib');
+      const editBtn = e.target.closest('.btn-edit-goal');
+      const delBtn = e.target.closest('.btn-delete-goal');
+      const delContrib = e.target.closest('.btn-delete-contrib');
+      if (addBtn) openContribModal(addBtn.dataset.id);
+      else if (editBtn) {
+        const g = state.goals.find(x => x.id === editBtn.dataset.id);
+        if (g) openGoalModal(g);
+      } else if (delBtn) handleDeleteGoal(delBtn.dataset.id);
+      else if (delContrib) handleDeleteContrib(delContrib.dataset.id);
+    });
+    $('goal-modal-close').addEventListener('click', () => closeModal('goal-modal'));
+    $('goal-modal-backdrop').addEventListener('click', () => closeModal('goal-modal'));
+    $('goal-cancel-btn').addEventListener('click', () => closeModal('goal-modal'));
+    $('goal-form').addEventListener('submit', handleGoalSubmit);
+    $('contrib-modal-close').addEventListener('click', () => closeModal('contrib-modal'));
+    $('contrib-modal-backdrop').addEventListener('click', () => closeModal('contrib-modal'));
+    $('contrib-cancel-btn').addEventListener('click', () => closeModal('contrib-modal'));
+    $('contrib-form').addEventListener('submit', handleContribSubmit);
+
     // Settings
+    $$('#theme-seg .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => setTheme(btn.dataset.themeValue));
+    });
     $('save-settings-btn').addEventListener('click', saveSettings);
     $('export-btn').addEventListener('click', exportCsv);
     $('import-btn').addEventListener('click', handleImport);
@@ -989,12 +1229,21 @@
 
     // Escape closes modal
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !$('wallet-modal').classList.contains('hidden')) closeWalletModal();
+      if (e.key === 'Escape') {
+        if (!$('wallet-modal').classList.contains('hidden')) closeWalletModal();
+        if (!$('goal-modal').classList.contains('hidden')) closeModal('goal-modal');
+        if (!$('contrib-modal').classList.contains('hidden')) closeModal('contrib-modal');
+      }
     });
   }
 
   // -------------------- Init --------------------
   async function init() {
+    applyTheme();
+    if (window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      if (mq.addEventListener) mq.addEventListener('change', () => { if (state.themePref === 'system') applyTheme(); });
+    }
     bindEvents();
     setDefaultTxDate();
     syncCurrencyInputs();

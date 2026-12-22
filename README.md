@@ -8,6 +8,8 @@ Personal spending tracker with a responsive PWA frontend (GitHub Pages) and a sh
 - Transactions: category, cost, wallet deducted, filters
 - Add expense via in-app AI chat (free-tier LLM) with manual fallback
 - Import transactions from an exported CSV (duplicates skipped; missing wallets created)
+- Savings goals with contributions and recent-pace completion forecasts
+- Light / Dark / System appearance setting (per device) with its own Settings tab
 - Installable PWA (Add to Home Screen), shared data across devices
 
 ## Repo layout

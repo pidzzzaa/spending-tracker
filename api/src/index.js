@@ -68,6 +68,21 @@ export default {
       // Import
       if (path === '/api/import' && request.method === 'POST') return await importCsv(request, env, cors);
 
+      // Savings
+      if (path === '/api/savings' && request.method === 'GET') return await listSavings(env, cors);
+      if (path === '/api/savings' && request.method === 'POST') return await createSavingsGoal(request, env, cors);
+      const contribDeleteMatch = path.match(/^\/api\/savings\/contributions\/([^/]+)$/);
+      if (contribDeleteMatch && request.method === 'DELETE') return await deleteSavingsContribution(contribDeleteMatch[1], env, cors);
+      const contribCreateMatch = path.match(/^\/api\/savings\/([^/]+)\/contributions$/);
+      if (contribCreateMatch && request.method === 'POST') return await createSavingsContribution(contribCreateMatch[1], request, env, cors);
+      const goalMatch = path.match(/^\/api\/savings\/([^/]+)$/);
+      if (goalMatch) {
+        const id = goalMatch[1];
+        if (request.method === 'GET') return await getSavingsGoal(id, env, cors);
+        if (request.method === 'PATCH') return await updateSavingsGoal(id, request, env, cors);
+        if (request.method === 'DELETE') return await deleteSavingsGoal(id, env, cors);
+      }
+
       return json({ error: 'Not found' }, 404, cors);
     } catch (err) {
       console.error(err);
@@ -788,4 +803,231 @@ function safeJsonParse(str) {
     if (m) { try { return JSON.parse(m[0]); } catch {} }
     return {};
   }
+}
+
+/* -------------------- Savings -------------------- */
+function fmtAmount(value, currency) {
+  const n = Math.round(num(value, 0) * 100) / 100;
+  return `${currency || ''} ${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`.trim();
+}
+
+function fmtInterval(days) {
+  if (days < 1) {
+    const hours = Math.max(1, Math.round(days * 24));
+    return `${hours} hour${hours === 1 ? '' : 's'}`;
+  }
+  const d = Math.round(days * 10) / 10;
+  return `${d} day${d === 1 ? '' : 's'}`;
+}
+
+function computeForecast(goal, contributions) {
+  const target = num(goal.target_amount, 0);
+  const current = num(goal.current_amount, 0);
+  const remaining = Math.max(0, target - current);
+  const base = {
+    status: 'empty',
+    message: 'Add money to estimate when you will reach this target.',
+    count: contributions.length,
+    avg_amount: 0,
+    avg_interval_days: null,
+    daily_rate: 0,
+    pace_per_week: 0,
+    days_left: null,
+    eta: null,
+    completed_at: goal.completed_at || null,
+  };
+  if (remaining <= 0) return { ...base, status: 'completed', message: 'Target reached!' };
+  if (!contributions.length) return base;
+
+  const avgAmount = contributions.reduce((s, c) => s + num(c.amount, 0), 0) / contributions.length;
+  base.avg_amount = Math.round(avgAmount * 100) / 100;
+  if (contributions.length < 2) {
+    return {
+      ...base,
+      status: 'need_more',
+      message: `Average ${fmtAmount(base.avg_amount, goal.currency)} per deposit. Add one more contribution to estimate your completion date.`,
+    };
+  }
+
+  const first = new Date(contributions[0].occurred_at).getTime();
+  const last = new Date(contributions[contributions.length - 1].occurred_at).getTime();
+  const spanDays = Math.max((last - first) / 86400000, 0.25);
+  const intervalDays = Math.max(spanDays / (contributions.length - 1), 0.25);
+  const dailyRate = avgAmount / intervalDays;
+  const daysLeft = Math.max(1, Math.ceil(remaining / dailyRate));
+  const eta = new Date(Date.now() + daysLeft * 86400000).toISOString().slice(0, 10);
+  const pacePerWeek = Math.round(dailyRate * 7 * 100) / 100;
+  const message =
+    `At your recent pace (${fmtAmount(base.avg_amount, goal.currency)} every ${fmtInterval(intervalDays)}), ` +
+    `you'll reach ${fmtAmount(target, goal.currency)} on ${eta} — about ${daysLeft} day${daysLeft === 1 ? '' : 's'} left.`;
+
+  return {
+    ...base,
+    status: 'on_track',
+    avg_interval_days: Math.round(intervalDays * 10) / 10,
+    daily_rate: dailyRate,
+    pace_per_week: pacePerWeek,
+    days_left: daysLeft,
+    eta,
+    message,
+  };
+}
+
+async function defaultCurrency(env) {
+  const row = await env.DB.prepare(`SELECT value FROM settings WHERE key='currency'`).first();
+  return sanitizeText(row?.value || 'PHP', 10).toUpperCase() || 'PHP';
+}
+
+async function recalcGoal(env, goalId) {
+  const goal = await env.DB.prepare(`SELECT * FROM savings_goals WHERE id = ?`).bind(goalId).first();
+  if (!goal) return null;
+  const sum = await env.DB.prepare(
+    `SELECT COALESCE(SUM(amount), 0) AS total FROM savings_contributions WHERE goal_id = ?`
+  ).bind(goalId).first();
+  const current = num(sum?.total, 0);
+  const completedAt = current >= num(goal.target_amount, 0) ? (goal.completed_at || nowIso()) : null;
+  await env.DB.prepare(`UPDATE savings_goals SET current_amount = ?, completed_at = ? WHERE id = ?`)
+    .bind(current, completedAt, goalId).run();
+  return { ...goal, current_amount: current, completed_at: completedAt };
+}
+
+async function listSavings(env, cors) {
+  const cur = await defaultCurrency(env);
+  const { results: goals } = await env.DB.prepare(`SELECT * FROM savings_goals ORDER BY created_at ASC`).all();
+  const { results: contribs } = await env.DB.prepare(
+    `SELECT c.*, w.name AS wallet_name
+     FROM savings_contributions c
+     LEFT JOIN wallets w ON w.id = c.wallet_id
+     ORDER BY c.occurred_at ASC`
+  ).all();
+  const byGoal = new Map();
+  for (const c of contribs) {
+    if (!byGoal.has(c.goal_id)) byGoal.set(c.goal_id, []);
+    byGoal.get(c.goal_id).push(c);
+  }
+  const out = goals.map(g => {
+    const list = byGoal.get(g.id) || [];
+    const recentPace = list.slice(-5);
+    return {
+      ...g,
+      currency: g.currency || cur,
+      forecast: computeForecast({ ...g, currency: g.currency || cur }, recentPace),
+      contributions: recentPace.slice().reverse().map(c => ({
+        id: c.id,
+        amount: c.amount,
+        wallet_id: c.wallet_id,
+        wallet_name: c.wallet_name || null,
+        note: c.note,
+        occurred_at: c.occurred_at,
+      })),
+    };
+  });
+  return json({ goals: out }, 200, cors);
+}
+
+async function getSavingsGoal(id, env, cors) {
+  const data = await listSavings(env, cors);
+  const goals = await data.json();
+  const g = (goals.goals || []).find(x => x.id === id);
+  if (!g) return json({ error: 'Goal not found' }, 404, cors);
+  return json({ goal: g }, 200, cors);
+}
+
+async function createSavingsGoal(request, env, cors) {
+  const body = await readJson(request);
+  const name = sanitizeText(body.name, 80);
+  const target = num(body.target_amount, NaN);
+  if (!name) return json({ error: 'Goal name is required' }, 400, cors);
+  if (!Number.isFinite(target) || target <= 0) return json({ error: 'target_amount must be positive' }, 400, cors);
+  const currency = sanitizeText(body.currency || await defaultCurrency(env), 10).toUpperCase() || 'PHP';
+  const target_date = body.target_date ? sanitizeText(body.target_date, 10) : null;
+  const id = uid();
+  const created_at = nowIso();
+  const goal = { id, name, target_amount: target, current_amount: 0, currency, target_date, created_at, completed_at: null };
+  await env.DB.prepare(
+    `INSERT INTO savings_goals (id, name, target_amount, current_amount, currency, target_date, created_at, completed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, name, target, 0, currency, target_date, created_at, null).run();
+  return json({ goal }, 201, cors);
+}
+
+async function updateSavingsGoal(id, request, env, cors) {
+  const existing = await env.DB.prepare(`SELECT * FROM savings_goals WHERE id = ?`).bind(id).first();
+  if (!existing) return json({ error: 'Goal not found' }, 404, cors);
+  const body = await readJson(request);
+  const name = body.name != null ? sanitizeText(body.name, 80) : existing.name;
+  if (!name) return json({ error: 'Goal name is required' }, 400, cors);
+  const target = body.target_amount != null ? num(body.target_amount, NaN) : num(existing.target_amount, 0);
+  if (!Number.isFinite(target) || target <= 0) return json({ error: 'target_amount must be positive' }, 400, cors);
+  const target_date = body.target_date !== undefined ? (body.target_date ? sanitizeText(body.target_date, 10) : null) : existing.target_date;
+  const completed_at = num(existing.current_amount, 0) >= target ? (existing.completed_at || nowIso()) : null;
+  await env.DB.prepare(
+    `UPDATE savings_goals SET name = ?, target_amount = ?, target_date = ?, completed_at = ? WHERE id = ?`
+  ).bind(name, target, target_date, completed_at, id).run();
+  return json({ goal: { ...existing, name, target_amount: target, target_date, completed_at } }, 200, cors);
+}
+
+async function deleteSavingsGoal(id, env, cors) {
+  const existing = await env.DB.prepare(`SELECT id FROM savings_goals WHERE id = ?`).bind(id).first();
+  if (!existing) return json({ error: 'Goal not found' }, 404, cors);
+  await env.DB.prepare(`DELETE FROM savings_goals WHERE id = ?`).bind(id).run();
+  return json({ ok: true }, 200, cors);
+}
+
+async function createSavingsContribution(goalId, request, env, cors) {
+  const goal = await env.DB.prepare(`SELECT * FROM savings_goals WHERE id = ?`).bind(goalId).first();
+  if (!goal) return json({ error: 'Goal not found' }, 404, cors);
+  const body = await readJson(request);
+  const amount = num(body.amount, NaN);
+  if (!Number.isFinite(amount) || amount <= 0) return json({ error: 'amount must be positive' }, 400, cors);
+
+  const walletId = body.wallet_id ? String(body.wallet_id) : null;
+  let wallet = null;
+  if (walletId) {
+    wallet = await env.DB.prepare(`SELECT * FROM wallets WHERE id = ?`).bind(walletId).first();
+    if (!wallet) return json({ error: 'Wallet not found' }, 404, cors);
+  }
+
+  const note = sanitizeText(body.note, 300);
+  const occurred_at = normalizeDate(body.occurred_at);
+  const id = uid();
+  const txId = wallet ? uid() : null;
+  const created_at = nowIso();
+
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO savings_contributions (id, goal_id, amount, wallet_id, transaction_id, note, occurred_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, goalId, amount, walletId, txId, note, occurred_at, created_at),
+  ];
+  if (wallet) {
+    statements.push(env.DB.prepare(
+      `INSERT INTO transactions (id, wallet_id, type, amount, category, note, occurred_at, source, raw_message, created_at)
+       VALUES (?, ?, 'expense', ?, 'Savings', ?, ?, 'manual', NULL, ?)`
+    ).bind(txId, wallet.id, amount, `Savings: ${goal.name}`, occurred_at, created_at));
+    statements.push(env.DB.prepare(
+      `UPDATE wallets SET current_balance = ? WHERE id = ?`
+    ).bind(num(wallet.current_balance, 0) - amount, wallet.id));
+  }
+  await env.DB.batch(statements);
+  const updated = await recalcGoal(env, goalId);
+  return json({ contribution: { id, goal_id: goalId, amount, wallet_id: walletId, note, occurred_at }, goal: updated }, 201, cors);
+}
+
+async function deleteSavingsContribution(id, env, cors) {
+  const c = await env.DB.prepare(`SELECT * FROM savings_contributions WHERE id = ?`).bind(id).first();
+  if (!c) return json({ error: 'Contribution not found' }, 404, cors);
+  const statements = [env.DB.prepare(`DELETE FROM savings_contributions WHERE id = ?`).bind(id)];
+  if (c.transaction_id) {
+    const tx = await env.DB.prepare(`SELECT * FROM transactions WHERE id = ?`).bind(c.transaction_id).first();
+    if (tx && tx.wallet_id) {
+      statements.push(env.DB.prepare(
+        `UPDATE wallets SET current_balance = ? WHERE id = ?`
+      ).bind(num((await env.DB.prepare(`SELECT current_balance FROM wallets WHERE id = ?`).bind(tx.wallet_id).first())?.current_balance, 0) + num(tx.amount, 0), tx.wallet_id));
+    }
+    statements.push(env.DB.prepare(`DELETE FROM transactions WHERE id = ?`).bind(c.transaction_id));
+  }
+  await env.DB.batch(statements);
+  await recalcGoal(env, c.goal_id);
+  return json({ ok: true }, 200, cors);
 }
