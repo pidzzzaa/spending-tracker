@@ -799,6 +799,35 @@ Rules:
   }
 
   const result = normalizeParsed(parsed, wallets, creditCards);
+
+  // Fallback: infer credit card when message clearly refers to a card.
+  if ((!result.wallet_id || result.target_kind !== 'credit_card') && creditCards.length) {
+    const msg = message.toLowerCase();
+    const cardIntent = /(credit\s*card|\bcard payment\b|\bpay\b.*\bcard\b|\bcard\b.*\bpay\b|\bbayad\b.*\bcard\b|\bcc\b)/.test(msg);
+    let inferred = null;
+    if (cardIntent) {
+      // try name match from message words
+      inferred = creditCards.find(c => msg.includes(c.name.toLowerCase()));
+      if (!inferred && creditCards.length === 1) inferred = creditCards[0];
+    }
+    if (inferred) {
+      result.wallet_id = 'cc:' + inferred.id;
+      result.wallet_name = inferred.name;
+      result.wallet_match = result.wallet_match === 'missing' ? 'inferred' : result.wallet_match;
+      result.target_kind = 'credit_card';
+      const isPayment = /(pay|paid|bayad|payment|settle|bayaran)/.test(msg);
+      const isCharge = /(charge|spent|spend|purchase|bili|gastos|use|used)/.test(msg);
+      if (isPayment && !isCharge) {
+        result.type = 'income';
+        if (!result.category || result.category === 'Other') result.category = 'Payment';
+      } else if (isCharge) {
+        result.type = 'expense';
+      }
+      result.needs_review = !result.amount || result.confidence < 0.45;
+      result.auto_apply = !!(result.amount && !result.needs_review);
+    }
+  }
+
   result.raw_message = message;
   result.provider = provider;
   return json({ parsed: result, wallets, creditCards }, 200, cors);

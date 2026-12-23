@@ -1397,6 +1397,40 @@
     `;
   }
 
+  function inferCreditCardFromMessage(message, parsed) {
+    const cards = (state.creditCards && state.creditCards.cards) || [];
+    if (!cards.length) return null;
+    const msg = String(message || '').toLowerCase();
+    const cardIntent = /(credit\s*card|\bcard payment\b|\bpay\b.*\bcard\b|\bcard\b.*\bpay\b|\bbayad\b.*\bcard\b|\bcc\b|\bvisa\b|\bmastercard\b)/.test(msg);
+    let card = null;
+    // match by parsed wallet_name
+    const name = String((parsed && (parsed.wallet_name || parsed.walletName)) || '').toLowerCase().trim();
+    if (name) {
+      card = cards.find(c => c.name.toLowerCase() === name)
+        || cards.find(c => c.name.toLowerCase().includes(name) || name.includes(c.name.toLowerCase()));
+    }
+    if (!card) {
+      card = cards.find(c => msg.includes(c.name.toLowerCase()));
+    }
+    if (!card && cardIntent && cards.length === 1) card = cards[0];
+    if (!card) return null;
+
+    const isPayment = /(pay|paid|bayad|payment|settle|bayaran)/.test(msg);
+    const isCharge = /(charge|spent|spend|purchase|bili|gastos|use|used|swipe)/.test(msg);
+    const type = (parsed && parsed.type === 'income') || (isPayment && !isCharge) ? 'income' : 'expense';
+    return {
+      ...parsed,
+      type,
+      wallet_id: 'cc:' + card.id,
+      wallet_name: card.name,
+      wallet_match: parsed && parsed.wallet_match && parsed.wallet_match !== 'missing' && parsed.wallet_match !== 'not_found' ? parsed.wallet_match : 'inferred',
+      target_kind: 'credit_card',
+      category: parsed?.category || (type === 'income' ? 'Payment' : 'Other'),
+      needs_review: !parsed?.amount,
+      auto_apply: !!parsed?.amount,
+    };
+  }
+
   async function handleChatSend() {
     const input = $('chat-input');
     const message = input.value.trim();
@@ -1407,10 +1441,16 @@
 
     try {
       const data = await apiPost('/api/ai/parse', { message });
-      const p = data.parsed;
+      let p = data.parsed;
+      // Client-side fallback so card payments work even if API is older / didn't match.
+      if (!(String(p.wallet_id || '').startsWith('cc:'))) {
+        const inferred = inferCreditCardFromMessage(message, p);
+        if (inferred) p = inferred;
+      }
       state.pendingParse = { ...p, raw_message: message };
       const isCard = String(p.wallet_id || '').startsWith('cc:');
-      const shouldAutoApply = isCard && p.amount && !p.needs_review;
+      // For credit-card actions, auto-save when we have a card+amount (no confirmation).
+      const shouldAutoApply = isCard && !!p.amount;
 
       if (shouldAutoApply) {
         const kind = p.type === 'income' ? 'payment' : 'charge';
@@ -1419,7 +1459,7 @@
           await saveParsed(state.pendingParse, { silent: true });
           thinking.innerHTML = `Saved <strong>${escapeHtml(kind === 'payment' ? 'credit card payment' : 'credit card charge')}</strong>: <strong>${escapeHtml(fmtMoney(p.amount, state.currency))}</strong> · <strong>${escapeHtml(p.wallet_name || 'credit card')}</strong>${p.note ? ` · ${escapeHtml(p.note)}` : ''}.`;
         } catch (saveErr) {
-          thinking.innerHTML = `Parsed credit card action but could not save: <span style="color:#c4584a">${escapeHtml(saveErr.message)}</span>`;
+          thinking.innerHTML = `Could not save credit card action: <span style="color:#c4584a">${escapeHtml(saveErr.message)}</span>`;
           $('chat-messages').insertAdjacentHTML('beforeend', parseCardHtml(p));
           const card = $$('.parse-card').pop();
           if (card) {
@@ -1429,6 +1469,13 @@
             if (editBtn) editBtn.addEventListener('click', () => { navigateTo('add'); fillManualFromParsed(state.pendingParse); });
           }
         }
+        populateTxWalletSelect();
+        return;
+      }
+
+      // If it's clearly a card message but missing amount, guide user (don't dead-end).
+      if (isCard && !p.amount) {
+        thinking.innerHTML = `I detected a credit card action for <strong>${escapeHtml(p.wallet_name || 'your card')}</strong>, but I couldn't read the amount. Send it like: <em>pay 500 to ${escapeHtml(p.wallet_name || 'Visa')}</em> or <em>charge 200 ${escapeHtml(p.wallet_name || 'Visa')}</em>.`;
         populateTxWalletSelect();
         return;
       }
