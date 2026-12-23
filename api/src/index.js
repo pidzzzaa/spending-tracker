@@ -372,6 +372,13 @@ async function updateTransaction(id, request, env, cors) {
   if (linked && type !== old.type) {
     return json({ error: 'Type cannot be changed on a transaction linked to a savings contribution' }, 400, cors);
   }
+  let linkedCard = null;
+  try { linkedCard = await env.DB.prepare(`SELECT * FROM credit_card_entries WHERE transaction_id = ?`).bind(id).first(); } catch (_) {}
+  if (linkedCard) {
+    // Keep card entry in sync for simple edits; safest to require delete/recreate for complex cases.
+    // But we'll sync amount/wallet/date/note.
+    if (type !== 'expense') return json({ error: 'Credit card payment transactions must remain an expense' }, 400, cors);
+  }
 
   const oldDelta = old.type === 'income' ? num(old.amount, 0) : -num(old.amount, 0);
   const newDelta = type === 'income' ? amount : -amount;
@@ -384,6 +391,17 @@ async function updateTransaction(id, request, env, cors) {
   if (linked && (amount !== num(old.amount, 0) || wallet_id !== old.wallet_id)) {
     statements.push(env.DB.prepare(`UPDATE savings_contributions SET amount=?, wallet_id=? WHERE id=?`)
       .bind(amount, wallet_id, linked.id));
+  }
+  if (linkedCard) {
+    // ensure card not overpaid after edit
+    const { results: cardEntries } = await env.DB.prepare(`SELECT kind, amount, id FROM credit_card_entries WHERE card_id = ?`).bind(linkedCard.card_id).all();
+    let used = 0;
+    for (const e of cardEntries) { if (e.id === linkedCard.id) continue; used += (e.kind === 'charge' ? num(e.amount,0) : -num(e.amount,0)); }
+    used = Math.max(0, used);
+    // this entry is a payment; increasing payment means used decreases
+    if (amount - used > 0.005) return json({ error: `Payment exceeds used balance (${used.toFixed(2)} used)` }, 400, cors);
+    statements.push(env.DB.prepare(`UPDATE credit_card_entries SET amount=?, wallet_id=?, note=?, occurred_at=? WHERE id=?`)
+      .bind(amount, wallet_id, note, occurred_at, linkedCard.id));
   }
   await env.DB.batch(statements);
   if (linked) await recalcGoal(env, linked.goal_id);
@@ -401,6 +419,10 @@ async function deleteTransaction(id, env, cors) {
   const linkedContrib = await env.DB.prepare(
     `SELECT id, goal_id FROM savings_contributions WHERE transaction_id = ?`
   ).bind(id).first();
+  let linkedCardEntry = null;
+  try {
+    linkedCardEntry = await env.DB.prepare(`SELECT id FROM credit_card_entries WHERE transaction_id = ?`).bind(id).first();
+  } catch (_) { /* migration not applied yet */ }
 
   const statements = [env.DB.prepare(`DELETE FROM transactions WHERE id = ?`).bind(id)];
   let walletBalance = null;
@@ -417,12 +439,15 @@ async function deleteTransaction(id, env, cors) {
   if (linkedContrib) {
     statements.push(env.DB.prepare(`DELETE FROM savings_contributions WHERE id = ?`).bind(linkedContrib.id));
   }
+  if (linkedCardEntry) {
+    statements.push(env.DB.prepare(`DELETE FROM credit_card_entries WHERE id = ?`).bind(linkedCardEntry.id));
+  }
 
   await env.DB.batch(statements);
 
   if (linkedContrib) await recalcGoal(env, linkedContrib.goal_id);
 
-  return json({ ok: true, wallet_balance: walletBalance, savings_reversed: Boolean(linkedContrib) }, 200, cors);
+  return json({ ok: true, wallet_balance: walletBalance, savings_reversed: Boolean(linkedContrib), credit_card_reversed: Boolean(linkedCardEntry) }, 200, cors);
 }
 
 /* -------------------- dashboard -------------------- */
@@ -1566,10 +1591,24 @@ async function deleteCreditCard(id, env, cors) {
   if (!existing) return json({ error: 'Credit card not found' }, 404, cors);
   const { results: entries } = await env.DB.prepare(`SELECT * FROM credit_card_entries WHERE card_id = ?`).bind(id).all();
   const stmts = [];
+  const affectedWallets = new Set();
   for (const e of entries) {
-    if (e.kind === 'payment' && e.wallet_id) {
+    if (e.transaction_id) {
+      stmts.push(env.DB.prepare(`DELETE FROM transactions WHERE id = ?`).bind(e.transaction_id));
+      if (e.wallet_id) affectedWallets.add(e.wallet_id);
+    } else if (e.kind === 'payment' && e.wallet_id) {
       stmts.push(...walletDeltaStatements(env, e.wallet_id, num(e.amount, 0)));
     }
+  }
+  for (const wid of affectedWallets) {
+    stmts.push(env.DB.prepare(
+      `UPDATE wallets
+       SET current_balance = starting_balance + (
+         SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END), 0)
+         FROM transactions WHERE wallet_id = ?
+       )
+       WHERE id = ?`
+    ).bind(wid, wid));
   }
   stmts.push(env.DB.prepare(`DELETE FROM credit_card_entries WHERE card_id = ?`).bind(id));
   stmts.push(env.DB.prepare(`DELETE FROM credit_cards WHERE id = ?`).bind(id));
@@ -1599,14 +1638,57 @@ async function createCreditCardEntry(cardId, request, env, cors) {
   }
 
   const id = uid();
-  const stmts = [
-    env.DB.prepare(`INSERT INTO credit_card_entries (id, card_id, kind, amount, wallet_id, note, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .bind(id, cardId, kind, amount, walletId, note, occurredAt),
-  ];
-  if (kind === 'payment' && walletId) {
-    stmts.push(...walletDeltaStatements(env, walletId, -amount));
+  const txId = (kind === 'payment' && walletId) ? uid() : null;
+  const stmts = [];
+  if (txId && walletId) {
+    const txNote = note || `Credit card payment - ${card.name}`;
+    stmts.push(env.DB.prepare(
+      `INSERT INTO transactions (id, wallet_id, type, amount, category, note, occurred_at, source, raw_message)
+       VALUES (?, ?, 'expense', ?, 'Credit Card expenses', ?, ?, 'credit_card', ?)`
+    ).bind(txId, walletId, amount, txNote, occurredAt, JSON.stringify({ credit_card_entry_id: id, credit_card_id: cardId, kind: 'payment' })));
+    // Recalc wallet from transactions source-of-truth (includes this tx).
+    stmts.push(env.DB.prepare(
+      `UPDATE wallets
+       SET current_balance = starting_balance + (
+         SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END), 0)
+         FROM transactions WHERE wallet_id = ?
+       )
+       WHERE id = ?`
+    ).bind(walletId, walletId));
   }
-  await env.DB.batch(stmts);
+  stmts.push(env.DB.prepare(`INSERT INTO credit_card_entries (id, card_id, kind, amount, wallet_id, note, occurred_at, transaction_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(id, cardId, kind, amount, walletId, note, occurredAt, txId));
+  try {
+    await env.DB.batch(stmts);
+  } catch (e) {
+    // Fallback for DBs missing migration 0006 (transaction_id column).
+    if (txId && walletId && /no such column|transaction_id/i.test(String(e && e.message))) {
+      const fallback = [
+        env.DB.prepare(
+          `INSERT INTO transactions (id, wallet_id, type, amount, category, note, occurred_at, source, raw_message)
+           VALUES (?, ?, 'expense', ?, 'Credit Card expenses', ?, ?, 'credit_card', ?)`
+        ).bind(txId, walletId, amount, note || `Credit card payment - ${card.name}`, occurredAt, JSON.stringify({ credit_card_entry_id: id, credit_card_id: cardId, kind: 'payment' })),
+        env.DB.prepare(
+          `UPDATE wallets
+           SET current_balance = starting_balance + (
+             SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END), 0)
+             FROM transactions WHERE wallet_id = ?
+           )
+           WHERE id = ?`
+        ).bind(walletId, walletId),
+        env.DB.prepare(`INSERT INTO credit_card_entries (id, card_id, kind, amount, wallet_id, note, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+          .bind(id, cardId, kind, amount, walletId, note, occurredAt),
+      ];
+      await env.DB.batch(fallback);
+    } else if (!txId && /no such column|transaction_id/i.test(String(e && e.message))) {
+      await env.DB.batch([
+        env.DB.prepare(`INSERT INTO credit_card_entries (id, card_id, kind, amount, wallet_id, note, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+          .bind(id, cardId, kind, amount, walletId, note, occurredAt),
+      ]);
+    } else {
+      throw e;
+    }
+  }
   const row = await env.DB.prepare(`
     SELECT e.*, w.name AS wallet_name, w.currency AS wallet_currency
     FROM credit_card_entries e LEFT JOIN wallets w ON w.id = e.wallet_id WHERE e.id = ?
@@ -1618,7 +1700,20 @@ async function deleteCreditCardEntry(id, env, cors) {
   const row = await env.DB.prepare(`SELECT * FROM credit_card_entries WHERE id = ?`).bind(id).first();
   if (!row) return json({ error: 'Credit card entry not found' }, 404, cors);
   const stmts = [env.DB.prepare(`DELETE FROM credit_card_entries WHERE id = ?`).bind(id)];
-  if (row.kind === 'payment' && row.wallet_id) {
+  if (row.transaction_id) {
+    stmts.push(env.DB.prepare(`DELETE FROM transactions WHERE id = ?`).bind(row.transaction_id));
+    if (row.wallet_id) {
+      stmts.push(env.DB.prepare(
+        `UPDATE wallets
+         SET current_balance = starting_balance + (
+           SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END), 0)
+           FROM transactions WHERE wallet_id = ?
+         )
+         WHERE id = ?`
+      ).bind(row.wallet_id, row.wallet_id));
+    }
+  } else if (row.kind === 'payment' && row.wallet_id) {
+    // legacy payment entry (no linked transaction)
     stmts.push(...walletDeltaStatements(env, row.wallet_id, num(row.amount, 0)));
   }
   await env.DB.batch(stmts);

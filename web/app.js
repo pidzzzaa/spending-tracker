@@ -22,6 +22,7 @@
     financing: { records: [], payments: [] },
     financingKind: 'lending',
     creditCards: { cards: [], entries: [] },
+    editingCreditCardId: '',
     walletDetailId: '',
     walletDetailTransactions: [],
   };
@@ -1602,32 +1603,57 @@
     const ccUsed = (cc.cards || []).reduce((s, c) => s + num(c.used_amount, 0), 0);
     const ccAvail = (cc.cards || []).reduce((s, c) => s + num(c.available_amount, 0), 0);
     const openCount = records.filter(r => remainingOf(r) > 0.005).length;
+    const ccCharges = (cc.entries || []).filter(e => e.kind === 'charge');
+    const ccTotalSpent = ccCharges.reduce((s,e)=>s + num(e.amount,0), 0);
 
     const summary = $('finance-summary');
     if (summary) {
-      summary.innerHTML = state.financingKind === 'credit' ? `
-        <div class="finance-summary-card">
-          <p class="finance-summary-label">Credit used</p>
-          <p class="finance-summary-value">${escapeHtml(fmtMoney(ccUsed, state.currency))}</p>
-          <p class="finance-summary-sub">Across ${(cc.cards || []).length} card${(cc.cards || []).length === 1 ? '' : 's'}</p>
-        </div>
-        <div class="finance-summary-card">
-          <p class="finance-summary-label">Available credit</p>
-          <p class="finance-summary-value">${escapeHtml(fmtMoney(ccAvail, state.currency))}</p>
-          <p class="finance-summary-sub">Limit minus used</p>
-        </div>
-      ` : `
-        <div class="finance-summary-card">
-          <p class="finance-summary-label">Lent to others</p>
-          <p class="finance-summary-value">${escapeHtml(fmtMoney(lent, state.currency))}</p>
-          <p class="finance-summary-sub">Outstanding receivables</p>
-        </div>
-        <div class="finance-summary-card">
-          <p class="finance-summary-label">You owe</p>
-          <p class="finance-summary-value">${escapeHtml(fmtMoney(owed, state.currency))}</p>
-          <p class="finance-summary-sub">${openCount} open record${openCount === 1 ? '' : 's'}</p>
-        </div>
-      `;
+      summary.classList.toggle('finance-summary-credit', state.financingKind === 'credit');
+      if (state.financingKind === 'credit') {
+        // simple pie by card spend
+        const byCard = (cc.cards || []).map((c, i) => {
+          const total = ccCharges.filter(e => e.card_id === c.id).reduce((s,e)=>s+num(e.amount,0),0);
+          return { category: c.name, total, color: chartColor(c.name, i) };
+        }).filter(x=>x.total>0);
+        let acc=0; const stops = byCard.map(x=>{ const start=(acc/Math.max(ccTotalSpent,1))*360; acc+=x.total; const end=(acc/Math.max(ccTotalSpent,1))*360; return {...x,start,end}; });
+        const gradient = stops.length ? stops.map(s=>`${s.color} ${s.start}deg ${s.end}deg`).join(', ') : `${cssVar('--chart-empty','#D2D5CE')} 0deg 360deg`;
+        summary.innerHTML = `
+          <div class="finance-summary-card">
+            <p class="finance-summary-label">Credit used</p>
+            <p class="finance-summary-value">${escapeHtml(fmtMoney(ccUsed, state.currency))}</p>
+            <p class="finance-summary-sub">Across ${(cc.cards || []).length} card${(cc.cards || []).length === 1 ? '' : 's'}</p>
+          </div>
+          <div class="finance-summary-card">
+            <p class="finance-summary-label">Available credit</p>
+            <p class="finance-summary-value">${escapeHtml(fmtMoney(ccAvail, state.currency))}</p>
+            <p class="finance-summary-sub">Limit minus used</p>
+          </div>
+          <div class="finance-summary-card">
+            <p class="finance-summary-label">Total card spend</p>
+            <p class="finance-summary-value">${escapeHtml(fmtMoney(ccTotalSpent, state.currency))}</p>
+            <p class="finance-summary-sub">From credit card charges</p>
+          </div>
+          <div class="finance-summary-card finance-summary-card-pie">
+            <p class="finance-summary-label">Spend by card</p>
+            <div class="cc-pie-wrap">
+              <div class="cc-pie" style="background:conic-gradient(${gradient})"><div class="cc-pie-hole"><span>${escapeHtml(fmtMoney(ccTotalSpent, state.currency))}</span></div></div>
+              <div class="cc-pie-legend">${byCard.length ? byCard.map(x=>`<div class="cc-legend-row"><span class="cc-legend-dot" style="background:${x.color}"></span><span>${escapeHtml(x.category)}</span><strong>${escapeHtml(fmtMoney(x.total, state.currency))}</strong></div>`).join('') : '<p class="finance-meta">No card charges yet.</p>'}</div>
+            </div>
+          </div>`;
+      } else {
+        summary.innerHTML = `
+          <div class="finance-summary-card">
+            <p class="finance-summary-label">Lent to others</p>
+            <p class="finance-summary-value">${escapeHtml(fmtMoney(lent, state.currency))}</p>
+            <p class="finance-summary-sub">Outstanding receivables</p>
+          </div>
+          <div class="finance-summary-card">
+            <p class="finance-summary-label">You owe</p>
+            <p class="finance-summary-value">${escapeHtml(fmtMoney(owed, state.currency))}</p>
+            <p class="finance-summary-sub">${openCount} open record${openCount === 1 ? '' : 's'}</p>
+          </div>
+        `;
+      }
     }
 
     $$('#finance-kind-seg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.financeKind === state.financingKind));
@@ -1647,6 +1673,7 @@
         grid.innerHTML = `<p class="empty-hint">No credit cards yet. Add one with a limit (e.g. ₱2,000).</p>`;
         return;
       }
+      const editingId = state.editingCreditCardId || '';
       grid.innerHTML = cards.map(c => {
         const cur = c.currency || state.currency;
         const limit = num(c.limit_amount, 0);
@@ -1665,6 +1692,7 @@
             </span>
           </div>
         `).join('');
+        const isEditing = editingId === c.id;
         return `
           <div class="finance-card">
             <div class="finance-card-top">
@@ -1680,12 +1708,29 @@
               <p class="finance-meta">Used ${escapeHtml(fmtMoney(used, cur))} of ${escapeHtml(fmtMoney(limit, cur))}</p>
             </div>
             <div class="finance-progress-track" aria-hidden="true"><div class="finance-progress-fill" style="width:${pct.toFixed(1)}%"></div></div>
-            <div class="finance-card-foot">
-              <button type="button" class="btn btn-primary btn-sm btn-cc-charge" data-id="${escapeHtml(c.id)}">Add charge</button>
-              <button type="button" class="btn btn-ghost btn-sm btn-cc-pay" data-id="${escapeHtml(c.id)}">Pay card</button>
-              <button type="button" class="btn btn-ghost btn-sm btn-cc-edit" data-id="${escapeHtml(c.id)}">Edit</button>
-              <button type="button" class="btn btn-ghost btn-sm btn-cc-del" data-id="${escapeHtml(c.id)}">Delete</button>
-            </div>
+            ${isEditing ? `
+              <form class="cc-inline-edit" data-id="${escapeHtml(c.id)}">
+                <div class="form-row">
+                  <label class="field-label">Card name</label>
+                  <input class="input" name="name" type="text" value="${escapeHtml(c.name)}" required />
+                </div>
+                <div class="form-row">
+                  <label class="field-label">Credit limit</label>
+                  <input class="input" name="limit" type="number" min="0.01" step="0.01" value="${escapeHtml(String(c.limit_amount))}" required />
+                </div>
+                <div class="finance-card-foot">
+                  <button type="submit" class="btn btn-primary btn-sm">Save</button>
+                  <button type="button" class="btn btn-ghost btn-sm btn-cc-cancel-edit">Cancel</button>
+                  <button type="button" class="btn btn-ghost btn-sm btn-cc-del" data-id="${escapeHtml(c.id)}">Delete</button>
+                </div>
+              </form>
+            ` : `
+              <div class="finance-card-foot">
+                <button type="button" class="btn btn-primary btn-sm btn-cc-charge" data-id="${escapeHtml(c.id)}">Add charge</button>
+                <button type="button" class="btn btn-ghost btn-sm btn-cc-pay" data-id="${escapeHtml(c.id)}">Pay card</button>
+                <button type="button" class="btn btn-ghost btn-sm btn-cc-edit" data-id="${escapeHtml(c.id)}">Edit</button>
+              </div>
+            `}
             ${entries.length ? `
               <div class="finance-payments">
                 <p class="finance-payments-title">Activity (${entries.length})</p>
@@ -1983,9 +2028,10 @@
   }
 
   async function handleDeleteCreditCard(id) {
-    if (!confirm('Delete this credit card and all its entries? Wallet balances from card payments will be restored.')) return;
+    if (!confirm('Delete this credit card and all its entries? Wallet balances/transactions from card payments will be restored.')) return;
     try {
       await apiDelete('/api/credit-cards/' + encodeURIComponent(id));
+      if (state.editingCreditCardId === id) state.editingCreditCardId = '';
       await loadAll();
       toast('Credit card deleted.');
     } catch (e) { toast(e.message, 'error'); }
@@ -1998,6 +2044,10 @@
       await loadAll();
       toast('Card entry deleted.');
     } catch (e) { toast(e.message, 'error'); }
+  }
+
+  function renderCreditCardDashboard() {
+    // rendered inside financing summary/grid when credit tab active
   }
 
   // -------------------- Settings --------------------
@@ -2267,6 +2317,7 @@
       const ccCharge = e.target.closest('.btn-cc-charge');
       const ccPay = e.target.closest('.btn-cc-pay');
       const ccEdit = e.target.closest('.btn-cc-edit');
+      const ccCancel = e.target.closest('.btn-cc-cancel-edit');
       const ccDel = e.target.closest('.btn-cc-del');
       const ccDelEntry = e.target.closest('.btn-delete-cc-entry');
       if (pay) openFinPaymentModal(pay.dataset.id);
@@ -2277,7 +2328,8 @@
       else if (delPay) handleDeleteFinPayment(delPay.dataset.id);
       else if (ccCharge) openCcEntryModal(ccCharge.dataset.id, 'charge');
       else if (ccPay) openCcEntryModal(ccPay.dataset.id, 'payment');
-      else if (ccEdit) { const c = (state.creditCards.cards||[]).find(x=>x.id===ccEdit.dataset.id); if (c) openCcModal(c); }
+      else if (ccEdit) { state.editingCreditCardId = ccEdit.dataset.id; renderFinancing(); }
+      else if (ccCancel) { state.editingCreditCardId = ''; renderFinancing(); }
       else if (ccDel) handleDeleteCreditCard(ccDel.dataset.id);
       else if (ccDelEntry) handleDeleteCreditCardEntry(ccDelEntry.dataset.id);
     });
@@ -2291,6 +2343,22 @@
     $('cc-entry-modal-backdrop').addEventListener('click', () => closeModal('cc-entry-modal'));
     $('cc-entry-cancel-btn').addEventListener('click', () => closeModal('cc-entry-modal'));
     $('cc-entry-form').addEventListener('submit', handleCcEntrySubmit);
+    $('finance-grid').addEventListener('submit', async (e) => {
+      const form = e.target.closest('.cc-inline-edit');
+      if (!form) return;
+      e.preventDefault();
+      const id = form.dataset.id;
+      const fd = new FormData(form);
+      const name = String(fd.get('name') || '').trim();
+      const limit_amount = Number(fd.get('limit'));
+      if (!name || !Number.isFinite(limit_amount) || limit_amount <= 0) { toast('Enter valid card name and limit.', 'error'); return; }
+      try {
+        await apiPatch('/api/credit-cards/' + encodeURIComponent(id), { name, limit_amount });
+        state.editingCreditCardId = '';
+        await loadFinancing();
+        toast('Credit card updated.');
+      } catch (err) { toast(err.message, 'error'); }
+    });
 
     // Settings
     $$('#theme-seg .seg-btn').forEach(btn => {

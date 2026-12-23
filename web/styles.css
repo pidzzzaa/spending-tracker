@@ -1494,6 +1494,9 @@ code {
   gap: 18px;
   margin-bottom: 20px;
 }
+.finance-summary.finance-summary-credit {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
 .finance-summary-card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -1553,6 +1556,19 @@ code {
 }
 .finance-badge-settled { color: var(--teal); border-color: var(--teal); }
 .finance-badge-danger { color: #c4584a; border-color: #c4584a; background: rgba(196,88,74,0.08); }
+
+/* credit card dashboard */
+.finance-summary-card-pie { grid-column: span 1; }
+.cc-pie-wrap { display:flex; gap:14px; align-items:center; margin-top:10px; }
+.cc-pie { width:120px; height:120px; border-radius:50%; position:relative; flex:0 0 auto; }
+.cc-pie-hole { position:absolute; inset:22px; background:var(--surface); border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--ink-muted); text-align:center; padding:6px; }
+.cc-pie-legend { flex:1; min-width:0; display:flex; flex-direction:column; gap:6px; }
+.cc-legend-row { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--ink-muted); }
+.cc-legend-row strong { margin-left:auto; color:var(--ink); font-weight:600; }
+.cc-legend-dot { width:10px; height:10px; border-radius:999px; flex:0 0 auto; }
+.cc-inline-edit { display:flex; flex-direction:column; gap:10px; padding-top:4px; }
+@media (max-width: 800px) { .cc-pie-wrap { flex-direction:column; align-items:flex-start; } }
+
 .finance-remaining-label { font-size: 11px; color: var(--ink-soft); }
 .finance-remaining {
   font-size: 24px;
