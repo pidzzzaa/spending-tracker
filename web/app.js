@@ -1610,34 +1610,56 @@
     if (summary) {
       summary.classList.toggle('finance-summary-credit', state.financingKind === 'credit');
       if (state.financingKind === 'credit') {
-        // simple pie by card spend
-        const byCard = (cc.cards || []).map((c, i) => {
-          const total = ccCharges.filter(e => e.card_id === c.id).reduce((s,e)=>s+num(e.amount,0),0);
-          return { category: c.name, total, color: chartColor(c.name, i) };
-        }).filter(x=>x.total>0);
-        let acc=0; const stops = byCard.map(x=>{ const start=(acc/Math.max(ccTotalSpent,1))*360; acc+=x.total; const end=(acc/Math.max(ccTotalSpent,1))*360; return {...x,start,end}; });
-        const gradient = stops.length ? stops.map(s=>`${s.color} ${s.start}deg ${s.end}deg`).join(', ') : `${cssVar('--chart-empty','#D2D5CE')} 0deg 360deg`;
+        // Same pie design/size as the home dashboard, broken down by card charges.
+        const byCard = (cc.cards || []).map((c, i) => ({
+          category: c.name,
+          total: ccCharges.filter(e => e.card_id === c.id).reduce((s,e)=>s+num(e.amount,0),0),
+          color: chartColor(c.name, i),
+        })).filter(x => x.total > 0);
+        let acc = 0;
+        const stops = byCard.map(x => {
+          const start = (acc / Math.max(ccTotalSpent, 1)) * 360;
+          acc += x.total;
+          const end = (acc / Math.max(ccTotalSpent, 1)) * 360;
+          return { ...x, start, end, pct: ccTotalSpent ? (x.total / ccTotalSpent) * 100 : 0 };
+        });
+        const gradient = stops.length
+          ? stops.map(s => `${s.color} ${s.start}deg ${s.end}deg`).join(', ')
+          : `${cssVar('--chart-empty', '#D2D5CE')} 0deg 360deg`;
+        const legendHtml = stops.length
+          ? stops.map(s => `
+              <div class="legend-item">
+                <span class="legend-dot" style="background:${s.color}"></span>
+                <span class="legend-name" title="${escapeHtml(s.category)}">${escapeHtml(s.category)}</span>
+                <span class="legend-val">${escapeHtml(fmtMoney(s.total, state.currency))}</span>
+                <span class="legend-pct">${s.pct.toFixed(0)}%</span>
+              </div>
+            `).join('')
+          : '<p class="empty-hint">No card charges yet.</p>';
         summary.innerHTML = `
-          <div class="finance-summary-card">
-            <p class="finance-summary-label">Credit used</p>
-            <p class="finance-summary-value">${escapeHtml(fmtMoney(ccUsed, state.currency))}</p>
-            <p class="finance-summary-sub">Across ${(cc.cards || []).length} card${(cc.cards || []).length === 1 ? '' : 's'}</p>
-          </div>
-          <div class="finance-summary-card">
-            <p class="finance-summary-label">Available credit</p>
-            <p class="finance-summary-value">${escapeHtml(fmtMoney(ccAvail, state.currency))}</p>
-            <p class="finance-summary-sub">Limit minus used</p>
-          </div>
-          <div class="finance-summary-card">
-            <p class="finance-summary-label">Total card spend</p>
-            <p class="finance-summary-value">${escapeHtml(fmtMoney(ccTotalSpent, state.currency))}</p>
-            <p class="finance-summary-sub">From credit card charges</p>
-          </div>
-          <div class="finance-summary-card finance-summary-card-pie">
-            <p class="finance-summary-label">Spend by card</p>
-            <div class="cc-pie-wrap">
-              <div class="cc-pie" style="background:conic-gradient(${gradient})"><div class="cc-pie-hole"><span>${escapeHtml(fmtMoney(ccTotalSpent, state.currency))}</span></div></div>
-              <div class="cc-pie-legend">${byCard.length ? byCard.map(x=>`<div class="cc-legend-row"><span class="cc-legend-dot" style="background:${x.color}"></span><span>${escapeHtml(x.category)}</span><strong>${escapeHtml(fmtMoney(x.total, state.currency))}</strong></div>`).join('') : '<p class="finance-meta">No card charges yet.</p>'}</div>
+          <div class="cc-dash">
+            <div class="cc-metrics">
+              <div class="cc-metric"><p class="cc-metric-label">Credit used</p><p class="cc-metric-value">${escapeHtml(fmtMoney(ccUsed, state.currency))}</p></div>
+              <div class="cc-metric"><p class="cc-metric-label">Available</p><p class="cc-metric-value">${escapeHtml(fmtMoney(ccAvail, state.currency))}</p></div>
+              <div class="cc-metric"><p class="cc-metric-label">Total spend</p><p class="cc-metric-value">${escapeHtml(fmtMoney(ccTotalSpent, state.currency))}</p></div>
+            </div>
+            <div class="panel panel-chart cc-pie-panel">
+              <div class="panel-head">
+                <div>
+                  <p class="panel-eyebrow">Breakdown</p>
+                  <h3 class="panel-title">Spending by card</h3>
+                </div>
+                <span class="panel-badge">${escapeHtml(fmtMoney(ccTotalSpent, state.currency))}</span>
+              </div>
+              <div class="pie-wrap">
+                <div class="pie-chart" style="background:conic-gradient(${gradient})">
+                  <div class="pie-hole">
+                    <span class="pie-hole-label">Spent</span>
+                    <span class="pie-hole-value">${escapeHtml(fmtMoney(ccTotalSpent, state.currency))}</span>
+                  </div>
+                </div>
+                <div class="pie-legend">${legendHtml}</div>
+              </div>
             </div>
           </div>`;
       } else {
