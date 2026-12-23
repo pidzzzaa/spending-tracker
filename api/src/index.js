@@ -1616,6 +1616,29 @@ async function deleteCreditCard(id, env, cors) {
   return json({ ok: true }, 200, cors);
 }
 
+async function insertCreditCardEntry(env, row) {
+  const all = ['id','card_id','kind','amount','wallet_id','category','note','occurred_at','transaction_id'];
+  const variants = [
+    all,
+    all.filter(c => c !== 'category'),
+    all.filter(c => c !== 'transaction_id'),
+    all.filter(c => c !== 'category' && c !== 'transaction_id'),
+  ];
+  let lastErr;
+  for (const cols of variants) {
+    try {
+      await env.DB.prepare(
+        `INSERT INTO credit_card_entries (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`
+      ).bind(...cols.map(c => row[c] ?? null)).run();
+      return;
+    } catch (e) {
+      lastErr = e;
+      if (!/no such column/i.test(String(e && e.message))) throw e;
+    }
+  }
+  throw lastErr;
+}
+
 async function createCreditCardEntry(cardId, request, env, cors) {
   const card = await env.DB.prepare(`SELECT * FROM credit_cards WHERE id = ?`).bind(cardId).first();
   if (!card) return json({ error: 'Credit card not found' }, 404, cors);
@@ -1624,6 +1647,7 @@ async function createCreditCardEntry(cardId, request, env, cors) {
   if (!kind) return json({ error: 'kind must be charge or payment' }, 400, cors);
   const amount = num(body.amount, NaN);
   const note = sanitizeText(body.note, 200);
+  const category = sanitizeText(body.category, 60) || (kind === 'payment' ? 'Payment' : 'Other');
   const occurredAt = normalizeDate(body.occurred_at);
   const walletId = kind === 'payment' ? await resolveWalletId(body.wallet_id, env) : null;
   if (!Number.isFinite(amount) || amount <= 0) return json({ error: 'Amount must be a positive number' }, 400, cors);
@@ -1656,39 +1680,10 @@ async function createCreditCardEntry(cardId, request, env, cors) {
        WHERE id = ?`
     ).bind(walletId, walletId));
   }
-  stmts.push(env.DB.prepare(`INSERT INTO credit_card_entries (id, card_id, kind, amount, wallet_id, note, occurred_at, transaction_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(id, cardId, kind, amount, walletId, note, occurredAt, txId));
-  try {
-    await env.DB.batch(stmts);
-  } catch (e) {
-    // Fallback for DBs missing migration 0006 (transaction_id column).
-    if (txId && walletId && /no such column|transaction_id/i.test(String(e && e.message))) {
-      const fallback = [
-        env.DB.prepare(
-          `INSERT INTO transactions (id, wallet_id, type, amount, category, note, occurred_at, source, raw_message)
-           VALUES (?, ?, 'expense', ?, 'Credit Card expenses', ?, ?, 'credit_card', ?)`
-        ).bind(txId, walletId, amount, note || `Credit card payment - ${card.name}`, occurredAt, JSON.stringify({ credit_card_entry_id: id, credit_card_id: cardId, kind: 'payment' })),
-        env.DB.prepare(
-          `UPDATE wallets
-           SET current_balance = starting_balance + (
-             SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END), 0)
-             FROM transactions WHERE wallet_id = ?
-           )
-           WHERE id = ?`
-        ).bind(walletId, walletId),
-        env.DB.prepare(`INSERT INTO credit_card_entries (id, card_id, kind, amount, wallet_id, note, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-          .bind(id, cardId, kind, amount, walletId, note, occurredAt),
-      ];
-      await env.DB.batch(fallback);
-    } else if (!txId && /no such column|transaction_id/i.test(String(e && e.message))) {
-      await env.DB.batch([
-        env.DB.prepare(`INSERT INTO credit_card_entries (id, card_id, kind, amount, wallet_id, note, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-          .bind(id, cardId, kind, amount, walletId, note, occurredAt),
-      ]);
-    } else {
-      throw e;
-    }
-  }
+  if (stmts.length) await env.DB.batch(stmts);
+  await insertCreditCardEntry(env, {
+    id, card_id: cardId, kind, amount, wallet_id: walletId, category, note, occurred_at: occurredAt, transaction_id: txId,
+  });
   const row = await env.DB.prepare(`
     SELECT e.*, w.name AS wallet_name, w.currency AS wallet_currency
     FROM credit_card_entries e LEFT JOIN wallets w ON w.id = e.wallet_id WHERE e.id = ?

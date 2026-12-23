@@ -23,6 +23,8 @@
     financingKind: 'lending',
     creditCards: { cards: [], entries: [] },
     editingCreditCardId: '',
+    ccPieMode: 'category',
+    ccPieCard: '',
     walletDetailId: '',
     walletDetailTransactions: [],
   };
@@ -1535,6 +1537,7 @@
         const kind = p.type === 'income' ? 'payment' : 'charge';
         await apiPost('/api/credit-cards/' + encodeURIComponent(cardId) + '/entries', {
           kind, amount: p.amount, wallet_id: null,
+          category: p.category || (kind === 'payment' ? 'Payment' : 'Other'),
           note: p.note ? `${p.category || 'Card'} — ${p.note}` : (p.category || 'Card entry'),
           occurred_at: p.occurredAt,
         });
@@ -1610,32 +1613,91 @@
     if (summary) {
       summary.classList.toggle('finance-summary-credit', state.financingKind === 'credit');
       if (state.financingKind === 'credit') {
-        // Same pie design/size as the home dashboard, broken down by card charges.
-        const byCard = (cc.cards || []).map((c, i) => ({
-          category: c.name,
-          total: ccCharges.filter(e => e.card_id === c.id).reduce((s,e)=>s+num(e.amount,0),0),
-          color: chartColor(c.name, i),
-        })).filter(x => x.total > 0);
+        // Same pie design/size as the home dashboard, broken down by category or by card.
+        const cards = cc.cards || [];
+        const knownCategories = allCategoryOptions();
+        const deriveCategory = (e) => {
+          const cat = String(e.category || '').trim();
+          if (cat && cat !== 'Other') return cat;
+          const note = String(e.note || '').toLowerCase();
+          const match = knownCategories.find(c => note.startsWith(c.toLowerCase() + ' — ') || note.startsWith(c.toLowerCase() + ' - '));
+          return match || 'Other';
+        };
+        const selectedCard = state.ccPieCard && cards.some(c => c.id === state.ccPieCard) ? state.ccPieCard : '';
+        if (state.ccPieCard !== selectedCard) state.ccPieCard = selectedCard;
+        const selectedCardName = selectedCard ? (cards.find(c => c.id === selectedCard) || {}).name : '';
+        const scopedCharges = ccCharges.filter(e => !selectedCard || e.card_id === selectedCard);
+        const scopedTotal = scopedCharges.reduce((s, e) => s + num(e.amount, 0), 0);
+        const mode = state.ccPieMode === 'card' ? 'card' : 'category';
+
+        let groups = [];
+        let subOf = null;
+        if (mode === 'card') {
+          groups = cards.map((c, i) => {
+            const entries = ccCharges.filter(e => e.card_id === c.id);
+            return {
+              key: c.id, label: c.name,
+              total: entries.reduce((s, e) => s + num(e.amount, 0), 0),
+              color: chartColor(c.name, i), entries,
+            };
+          }).filter(x => x.total > 0);
+          subOf = (g) => {
+            const byCat = new Map();
+            for (const e of g.entries) {
+              const cat = deriveCategory(e);
+              byCat.set(cat, (byCat.get(cat) || 0) + num(e.amount, 0));
+            }
+            return [...byCat.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)
+              .map(([cat, amt]) => `${cat} ${fmtMoney(amt, state.currency)}`).join(' · ');
+          };
+        } else {
+          const byCat = new Map();
+          for (const e of scopedCharges) {
+            const cat = deriveCategory(e);
+            byCat.set(cat, (byCat.get(cat) || 0) + num(e.amount, 0));
+          }
+          groups = [...byCat.entries()].map(([label, total], i) => ({
+            key: label, label, total, color: chartColor(label, i),
+          })).sort((a, b) => b.total - a.total);
+        }
+
+        const pieTotal = mode === 'card' ? ccTotalSpent : scopedTotal;
         let acc = 0;
-        const stops = byCard.map(x => {
-          const start = (acc / Math.max(ccTotalSpent, 1)) * 360;
+        const stops = groups.map(x => {
+          const start = (acc / Math.max(pieTotal, 1)) * 360;
           acc += x.total;
-          const end = (acc / Math.max(ccTotalSpent, 1)) * 360;
-          return { ...x, start, end, pct: ccTotalSpent ? (x.total / ccTotalSpent) * 100 : 0 };
+          const end = (acc / Math.max(pieTotal, 1)) * 360;
+          return { ...x, start, end, pct: pieTotal ? (x.total / pieTotal) * 100 : 0 };
         });
         const gradient = stops.length
           ? stops.map(s => `${s.color} ${s.start}deg ${s.end}deg`).join(', ')
           : `${cssVar('--chart-empty', '#D2D5CE')} 0deg 360deg`;
         const legendHtml = stops.length
           ? stops.map(s => `
-              <div class="legend-item">
-                <span class="legend-dot" style="background:${s.color}"></span>
-                <span class="legend-name" title="${escapeHtml(s.category)}">${escapeHtml(s.category)}</span>
-                <span class="legend-val">${escapeHtml(fmtMoney(s.total, state.currency))}</span>
-                <span class="legend-pct">${s.pct.toFixed(0)}%</span>
+              <div class="cc-legend-group">
+                <div class="legend-item">
+                  <span class="legend-dot" style="background:${s.color}"></span>
+                  <span class="legend-name" title="${escapeHtml(s.label)}">${escapeHtml(s.label)}</span>
+                  <span class="legend-val">${escapeHtml(fmtMoney(s.total, state.currency))}</span>
+                  <span class="legend-pct">${s.pct.toFixed(0)}%</span>
+                </div>
+                ${subOf ? `<p class="cc-legend-sub">${escapeHtml(subOf(s))}</p>` : ''}
               </div>
             `).join('')
-          : '<p class="empty-hint">No card charges yet.</p>';
+          : `<p class="empty-hint">${mode === 'card' ? 'No card charges yet.' : 'No charges for this selection yet.'}</p>`;
+        const controls = `
+          <div class="cc-pie-controls">
+            <div class="segmented cc-pie-seg">
+              <button type="button" class="seg-btn${mode === 'category' ? ' active' : ''}" data-cc-pie-mode="category">By category</button>
+              <button type="button" class="seg-btn${mode === 'card' ? ' active' : ''}" data-cc-pie-mode="card">By card</button>
+            </div>
+            ${mode === 'category' ? `
+              <select id="cc-pie-card-select" class="select select-sm cc-pie-card-select" aria-label="Filter by card">
+                <option value="">All cards</option>
+                ${cards.map(c => `<option value="${escapeHtml(c.id)}"${selectedCard === c.id ? ' selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+              </select>
+            ` : ''}
+          </div>`;
         summary.innerHTML = `
           <div class="cc-dash">
             <div class="cc-metrics">
@@ -1647,15 +1709,16 @@
               <div class="panel-head">
                 <div>
                   <p class="panel-eyebrow">Breakdown</p>
-                  <h3 class="panel-title">Spending by card</h3>
+                  <h3 class="panel-title">${mode === 'card' ? 'Spending by card' : (selectedCardName ? escapeHtml(selectedCardName) : 'Spending by category')}</h3>
                 </div>
-                <span class="panel-badge">${escapeHtml(fmtMoney(ccTotalSpent, state.currency))}</span>
+                <span class="panel-badge">${escapeHtml(fmtMoney(pieTotal, state.currency))}</span>
               </div>
+              ${controls}
               <div class="pie-wrap">
                 <div class="pie-chart" style="background:conic-gradient(${gradient})">
                   <div class="pie-hole">
                     <span class="pie-hole-label">Spent</span>
-                    <span class="pie-hole-value">${escapeHtml(fmtMoney(ccTotalSpent, state.currency))}</span>
+                    <span class="pie-hole-value">${escapeHtml(fmtMoney(pieTotal, state.currency))}</span>
                   </div>
                 </div>
                 <div class="pie-legend">${legendHtml}</div>
@@ -1706,7 +1769,7 @@
         const shown = entries.slice(0, 5);
         const rows = shown.map(e => `
           <div class="finance-payment-row">
-            <span>${escapeHtml(fmtDate(e.occurred_at))} · ${e.kind === 'charge' ? 'Charge' : 'Payment'}${e.wallet_name ? ' · ' + escapeHtml(e.wallet_name) : (e.kind === 'payment' ? ' · No wallet' : '')}${e.note ? ' · ' + escapeHtml(e.note) : ''}</span>
+            <span>${escapeHtml(fmtDate(e.occurred_at))} · ${e.kind === 'charge' ? 'Charge (' + escapeHtml(e.category || 'Other') + ')' : 'Payment'}${e.wallet_name ? ' · ' + escapeHtml(e.wallet_name) : (e.kind === 'payment' ? ' · No wallet' : '')}${e.note ? ' · ' + escapeHtml(e.note) : ''}</span>
             <span class="finance-payment-amount">${e.kind === 'charge' ? '-' : '+'}${escapeHtml(fmtMoney(e.amount, cur))}
               <button type="button" class="icon-btn btn-delete-cc-entry" data-id="${escapeHtml(e.id)}" title="Delete entry" aria-label="Delete entry">
                 <svg viewBox="0 0 24 24" fill="none" width="13" height="13"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -2014,6 +2077,15 @@
     $('cc-entry-note').value = '';
     const walletRow = $('cc-entry-wallet-row');
     if (walletRow) walletRow.classList.toggle('hidden', kind !== 'payment');
+    const catRow = $('cc-entry-category-row');
+    const catSel = $('cc-entry-category');
+    if (catSel) {
+      const cats = allCategoryOptions();
+      catSel.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')
+        || '<option value="Other">Other</option>';
+      catSel.value = cats[0] || 'Other';
+    }
+    if (catRow) catRow.classList.toggle('hidden', kind !== 'charge');
     populateFinanceWalletSelect('cc-entry-wallet', '');
     $('cc-entry-modal-title').textContent = kind === 'charge' ? 'Add card charge' : 'Pay credit card';
     $('cc-entry-save-btn').textContent = kind === 'charge' ? 'Save charge' : 'Save payment';
@@ -2036,6 +2108,7 @@
         kind,
         amount,
         wallet_id: kind === 'payment' ? ($('cc-entry-wallet').value || null) : null,
+        category: kind === 'charge' ? ($('cc-entry-category').value || 'Other') : 'Payment',
         note: $('cc-entry-note').value.trim(),
         occurred_at: dateVal ? new Date(dateVal + 'T12:00:00').toISOString() : undefined,
       });
@@ -2354,6 +2427,20 @@
       else if (ccCancel) { state.editingCreditCardId = ''; renderFinancing(); }
       else if (ccDel) handleDeleteCreditCard(ccDel.dataset.id);
       else if (ccDelEntry) handleDeleteCreditCardEntry(ccDelEntry.dataset.id);
+    });
+
+    // Credit card pie breakdown controls
+    $('finance-summary').addEventListener('click', (e) => {
+      const modeBtn = e.target.closest('[data-cc-pie-mode]');
+      if (!modeBtn) return;
+      state.ccPieMode = modeBtn.dataset.ccPieMode;
+      renderFinancing();
+    });
+    $('finance-summary').addEventListener('change', (e) => {
+      if (e.target.id === 'cc-pie-card-select') {
+        state.ccPieCard = e.target.value || '';
+        renderFinancing();
+      }
     });
 
     // Credit cards
