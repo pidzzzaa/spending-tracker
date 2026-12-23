@@ -289,8 +289,14 @@
                   <datalist id="category-suggestions"></datalist>
                 </div>
                 <div class="form-row">
-                  <label class="field-label" for="tx-wallet">Wallet (deducted from)</label>
+                  <label class="field-label" for="tx-wallet">Wallet / credit card</label>
                   <select id="tx-wallet" class="select" required></select>
+                  <p class="field-hint" id="tx-wallet-hint">Choose a wallet, or a credit card to spend from its limit.</p>
+                </div>
+                <div class="form-row hidden" id="tx-source-wallet-row">
+                  <label class="field-label" for="tx-source-wallet">Pay from wallet (optional)</label>
+                  <select id="tx-source-wallet" class="select"></select>
+                  <p class="field-hint">For credit card payments: choose a wallet to deduct, or “No wallet”.</p>
                 </div>
                 <div class="form-row">
                   <label class="field-label" for="tx-date">Date & time</label>
