@@ -110,6 +110,19 @@ export default {
         if (request.method === 'DELETE') return await deleteFinancing(finMatch[1], env, cors);
       }
 
+      // Credit cards
+      if (path === '/api/credit-cards' && request.method === 'GET') return await listCreditCards(env, cors);
+      if (path === '/api/credit-cards' && request.method === 'POST') return await createCreditCard(request, env, cors);
+      const ccEntryDelete = path.match(/^\/api\/credit-card-entries\/([^/]+)$/);
+      if (ccEntryDelete && request.method === 'DELETE') return await deleteCreditCardEntry(ccEntryDelete[1], env, cors);
+      const ccEntryCreate = path.match(/^\/api\/credit-cards\/([^/]+)\/entries$/);
+      if (ccEntryCreate && request.method === 'POST') return await createCreditCardEntry(ccEntryCreate[1], request, env, cors);
+      const ccMatch = path.match(/^\/api\/credit-cards\/([^/]+)$/);
+      if (ccMatch) {
+        if (request.method === 'PATCH') return await updateCreditCard(ccMatch[1], request, env, cors);
+        if (request.method === 'DELETE') return await deleteCreditCard(ccMatch[1], env, cors);
+      }
+
       return json({ error: 'Not found' }, 404, cors);
     } catch (err) {
       console.error(err);
@@ -1425,3 +1438,132 @@ async function deleteFinancingPayment(id, env, cors) {
   await env.DB.batch(statements);
   return json({ ok: true }, 200, cors);
 }
+
+/* -------------------- Credit cards -------------------- */
+
+function creditCardUsed(entries) {
+  let used = 0;
+  for (const e of entries || []) {
+    const amt = num(e.amount, 0);
+    if (e.kind === 'charge') used += amt;
+    else if (e.kind === 'payment') used -= amt;
+  }
+  return Math.max(0, Math.round(used * 100) / 100);
+}
+
+async function listCreditCards(env, cors) {
+  const { results: cards } = await env.DB.prepare(`SELECT * FROM credit_cards ORDER BY created_at DESC`).all();
+  const { results: entries } = await env.DB.prepare(`
+    SELECT e.*, w.name AS wallet_name, w.currency AS wallet_currency
+    FROM credit_card_entries e
+    LEFT JOIN wallets w ON w.id = e.wallet_id
+    ORDER BY datetime(e.occurred_at) DESC, e.created_at DESC
+  `).all();
+  const byCard = new Map();
+  for (const e of entries) {
+    if (!byCard.has(e.card_id)) byCard.set(e.card_id, []);
+    byCard.get(e.card_id).push(e);
+  }
+  const out = cards.map(c => {
+    const list = byCard.get(c.id) || [];
+    const used = creditCardUsed(list);
+    const limit = num(c.limit_amount, 0);
+    return { ...c, used_amount: used, available_amount: Math.max(0, Math.round((limit - used) * 100) / 100) };
+  });
+  return json({ cards: out, entries }, 200, cors);
+}
+
+async function createCreditCard(request, env, cors) {
+  const body = await readJson(request);
+  const name = sanitizeText(body.name, 80);
+  const limitAmount = num(body.limit_amount, NaN);
+  const currency = sanitizeText(body.currency, 10) || 'PHP';
+  if (!name) return json({ error: 'Card name is required' }, 400, cors);
+  if (!Number.isFinite(limitAmount) || limitAmount <= 0) return json({ error: 'Limit must be a positive number' }, 400, cors);
+  const id = uid();
+  await env.DB.prepare(`INSERT INTO credit_cards (id, name, limit_amount, currency) VALUES (?, ?, ?, ?)`)
+    .bind(id, name, limitAmount, currency).run();
+  const row = await env.DB.prepare(`SELECT * FROM credit_cards WHERE id = ?`).bind(id).first();
+  return json({ card: { ...row, used_amount: 0, available_amount: limitAmount } }, 201, cors);
+}
+
+async function updateCreditCard(id, request, env, cors) {
+  const existing = await env.DB.prepare(`SELECT * FROM credit_cards WHERE id = ?`).bind(id).first();
+  if (!existing) return json({ error: 'Credit card not found' }, 404, cors);
+  const body = await readJson(request);
+  const name = sanitizeText(body.name ?? existing.name, 80);
+  const limitAmount = body.limit_amount === undefined ? num(existing.limit_amount, 0) : num(body.limit_amount, NaN);
+  if (!name) return json({ error: 'Card name is required' }, 400, cors);
+  if (!Number.isFinite(limitAmount) || limitAmount <= 0) return json({ error: 'Limit must be a positive number' }, 400, cors);
+  const { results: entries } = await env.DB.prepare(`SELECT kind, amount FROM credit_card_entries WHERE card_id = ?`).bind(id).all();
+  const used = creditCardUsed(entries);
+  if (limitAmount + 0.005 < used) return json({ error: `Limit cannot be lower than used amount (${used.toFixed(2)})` }, 400, cors);
+  await env.DB.prepare(`UPDATE credit_cards SET name = ?, limit_amount = ? WHERE id = ?`).bind(name, limitAmount, id).run();
+  const row = await env.DB.prepare(`SELECT * FROM credit_cards WHERE id = ?`).bind(id).first();
+  return json({ card: { ...row, used_amount: used, available_amount: Math.max(0, Math.round((limitAmount - used) * 100) / 100) } }, 200, cors);
+}
+
+async function deleteCreditCard(id, env, cors) {
+  const existing = await env.DB.prepare(`SELECT * FROM credit_cards WHERE id = ?`).bind(id).first();
+  if (!existing) return json({ error: 'Credit card not found' }, 404, cors);
+  const { results: entries } = await env.DB.prepare(`SELECT * FROM credit_card_entries WHERE card_id = ?`).bind(id).all();
+  const stmts = [];
+  for (const e of entries) {
+    if (e.kind === 'payment' && e.wallet_id) {
+      stmts.push(...walletDeltaStatements(env, e.wallet_id, num(e.amount, 0)));
+    }
+  }
+  stmts.push(env.DB.prepare(`DELETE FROM credit_card_entries WHERE card_id = ?`).bind(id));
+  stmts.push(env.DB.prepare(`DELETE FROM credit_cards WHERE id = ?`).bind(id));
+  await env.DB.batch(stmts);
+  return json({ ok: true }, 200, cors);
+}
+
+async function createCreditCardEntry(cardId, request, env, cors) {
+  const card = await env.DB.prepare(`SELECT * FROM credit_cards WHERE id = ?`).bind(cardId).first();
+  if (!card) return json({ error: 'Credit card not found' }, 404, cors);
+  const body = await readJson(request);
+  const kind = body.kind === 'payment' ? 'payment' : (body.kind === 'charge' ? 'charge' : null);
+  if (!kind) return json({ error: 'kind must be charge or payment' }, 400, cors);
+  const amount = num(body.amount, NaN);
+  const note = sanitizeText(body.note, 200);
+  const occurredAt = parseDateInput(body.occurred_at) || new Date().toISOString();
+  const walletId = kind === 'payment' ? await resolveWalletId(body.wallet_id, env) : null;
+  if (!Number.isFinite(amount) || amount <= 0) return json({ error: 'Amount must be a positive number' }, 400, cors);
+
+  const { results: entries } = await env.DB.prepare(`SELECT kind, amount FROM credit_card_entries WHERE card_id = ?`).bind(cardId).all();
+  const used = creditCardUsed(entries);
+  const limit = num(card.limit_amount, 0);
+  if (kind === 'charge') {
+    if (used + amount - limit > 0.005) return json({ error: `Charge exceeds available credit (${Math.max(0, limit - used).toFixed(2)} available)` }, 400, cors);
+  } else {
+    if (amount - used > 0.005) return json({ error: `Payment exceeds used balance (${used.toFixed(2)} used)` }, 400, cors);
+  }
+
+  const id = uid();
+  const stmts = [
+    env.DB.prepare(`INSERT INTO credit_card_entries (id, card_id, kind, amount, wallet_id, note, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, cardId, kind, amount, walletId, note, occurredAt),
+  ];
+  if (kind === 'payment' && walletId) {
+    stmts.push(...walletDeltaStatements(env, walletId, -amount));
+  }
+  await env.DB.batch(stmts);
+  const row = await env.DB.prepare(`
+    SELECT e.*, w.name AS wallet_name, w.currency AS wallet_currency
+    FROM credit_card_entries e LEFT JOIN wallets w ON w.id = e.wallet_id WHERE e.id = ?
+  `).bind(id).first();
+  return json({ entry: row }, 201, cors);
+}
+
+async function deleteCreditCardEntry(id, env, cors) {
+  const row = await env.DB.prepare(`SELECT * FROM credit_card_entries WHERE id = ?`).bind(id).first();
+  if (!row) return json({ error: 'Credit card entry not found' }, 404, cors);
+  const stmts = [env.DB.prepare(`DELETE FROM credit_card_entries WHERE id = ?`).bind(id)];
+  if (row.kind === 'payment' && row.wallet_id) {
+    stmts.push(...walletDeltaStatements(env, row.wallet_id, num(row.amount, 0)));
+  }
+  await env.DB.batch(stmts);
+  return json({ ok: true }, 200, cors);
+}
+

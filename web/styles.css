@@ -1552,6 +1552,7 @@ code {
   white-space: nowrap;
 }
 .finance-badge-settled { color: var(--teal); border-color: var(--teal); }
+.finance-badge-danger { color: #c4584a; border-color: #c4584a; background: rgba(196,88,74,0.08); }
 .finance-remaining-label { font-size: 11px; color: var(--ink-soft); }
 .finance-remaining {
   font-size: 24px;

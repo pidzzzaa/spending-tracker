@@ -118,7 +118,6 @@
               <p class="panel-eyebrow">Accounts</p>
               <h3 class="panel-title">Your wallets</h3>
             </div>
-            <span class="panel-badge">Tap to filter</span>
           </div>
           <div class="wallet-strip" id="dashboard-wallets"></div>
 
@@ -395,13 +394,14 @@
               <div class="segmented" id="finance-kind-seg">
                 <button type="button" class="seg-btn active" data-finance-kind="lending">Lending</button>
                 <button type="button" class="seg-btn" data-finance-kind="debt">Debt</button>
+                <button type="button" class="seg-btn" data-finance-kind="credit">Credit cards</button>
               </div>
               <button class="btn btn-primary btn-sm" id="add-finance-btn">
                 <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
                 <span id="add-finance-label">Record lending</span>
               </button>
             </div>
-            <p class="settings-desc finance-note">Wallet is optional on every entry and repayment — choose "No wallet" to keep wallet balances untouched. These entries don't count as spending.</p>
+            <p class="settings-desc finance-note" id="finance-note">Wallet is optional on every entry and repayment — choose "No wallet" to keep wallet balances untouched. These entries don't count as spending.</p>
             <div class="finance-grid" id="finance-grid">
               <p class="empty-hint">No lending or debt records yet.</p>
             </div>
@@ -728,6 +728,82 @@
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" id="fin-pay-cancel-btn">Cancel</button>
           <button type="submit" class="btn btn-primary" id="fin-pay-save-btn">Save payment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Credit card modal -->
+  <div id="cc-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cc-modal-title">
+    <div class="modal-backdrop" id="cc-modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 class="modal-title" id="cc-modal-title">Add credit card</h3>
+        <button type="button" class="icon-btn" id="cc-close" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <form id="cc-form" class="modal-body">
+        <input type="hidden" id="cc-id" />
+        <div class="form-row">
+          <label class="field-label" for="cc-name">Card name</label>
+          <input id="cc-name" type="text" class="input" placeholder="e.g. Visa" required />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="cc-limit">Credit limit</label>
+          <div class="input-affix-wrap">
+            <span class="input-affix">₱</span>
+            <input id="cc-limit" type="number" class="input input-affixed" min="0.01" step="0.01" placeholder="2000" required />
+          </div>
+        </div>
+        <p class="field-hint">Charges reduce available limit only. Payments can be from a wallet or “Not from wallet”.</p>
+        <p id="cc-error" class="form-error"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="cc-cancel-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="cc-save-btn">Save card</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Credit card entry modal -->
+  <div id="cc-entry-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cc-entry-modal-title">
+    <div class="modal-backdrop" id="cc-entry-modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 class="modal-title" id="cc-entry-modal-title">Card entry</h3>
+        <button type="button" class="icon-btn" id="cc-entry-close" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" width="20" height="20"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <form id="cc-entry-form" class="modal-body">
+        <input type="hidden" id="cc-entry-card-id" />
+        <input type="hidden" id="cc-entry-kind" />
+        <p id="cc-entry-summary" class="settings-desc"></p>
+        <div class="form-row">
+          <label class="field-label" for="cc-entry-amount">Amount</label>
+          <div class="input-affix-wrap">
+            <span class="input-affix">₱</span>
+            <input id="cc-entry-amount" type="number" class="input input-affixed" min="0.01" step="0.01" placeholder="0.00" required />
+          </div>
+        </div>
+        <div class="form-row" id="cc-entry-wallet-row">
+          <label class="field-label" for="cc-entry-wallet">Pay from wallet (optional)</label>
+          <select id="cc-entry-wallet" class="select"></select>
+          <p class="field-hint" id="cc-entry-wallet-hint">Choose "No wallet" to keep wallet balances untouched.</p>
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="cc-entry-date">Date</label>
+          <input id="cc-entry-date" type="date" class="input" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="cc-entry-note">Note (optional)</label>
+          <input id="cc-entry-note" type="text" class="input" placeholder="e.g. Groceries" />
+        </div>
+        <p id="cc-entry-error" class="form-error"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="cc-entry-cancel-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="cc-entry-save-btn">Save</button>
         </div>
       </form>
     </div>
