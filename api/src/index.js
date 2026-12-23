@@ -1585,7 +1585,7 @@ async function createCreditCardEntry(cardId, request, env, cors) {
   if (!kind) return json({ error: 'kind must be charge or payment' }, 400, cors);
   const amount = num(body.amount, NaN);
   const note = sanitizeText(body.note, 200);
-  const occurredAt = parseDateInput(body.occurred_at) || new Date().toISOString();
+  const occurredAt = normalizeDate(body.occurred_at);
   const walletId = kind === 'payment' ? await resolveWalletId(body.wallet_id, env) : null;
   if (!Number.isFinite(amount) || amount <= 0) return json({ error: 'Amount must be a positive number' }, 400, cors);
 
