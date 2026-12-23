@@ -110,7 +110,7 @@
     toast._t = setTimeout(() => { el.classList.remove('show'); }, 2800);
   }
 
-  function setFooterStatus(msg) { $('footer-status').textContent = msg; }
+  function setFooterStatus(msg) { const el = $('footer-status'); if (el) el.textContent = msg; }
 
   // -------------------- Theme --------------------
   function applyTheme() {
@@ -284,8 +284,10 @@
     $$('.nav-item[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
     $$('.mobile-nav-item[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
     const meta = PAGE_META[page] || PAGE_META.dashboard;
-    $('page-title').textContent = meta.title;
-    $('page-eyebrow').textContent = meta.eyebrow;
+    const titleEl = $('page-title');
+    const eyebrowEl = $('page-eyebrow');
+    if (titleEl) titleEl.textContent = meta.title;
+    if (eyebrowEl) eyebrowEl.textContent = meta.eyebrow;
     const filterWrap = $('global-wallet-filter-wrap');
     if (filterWrap) filterWrap.classList.toggle('hidden', page !== 'transactions');
     // page-specific refreshes
@@ -438,8 +440,9 @@
     const legend = $('pie-legend');
     const hole = $('pie-hole-value');
     const badge = $('pie-total-badge');
-    hole.textContent = fmtMoney(total, currency);
-    badge.textContent = fmtMoney(total, currency);
+    if (hole) hole.textContent = fmtMoney(total, currency);
+    if (badge) badge.textContent = fmtMoney(total, currency);
+    if (!chart || !legend) return;
 
     if (!byCategory.length || total <= 0) {
       chart.style.background = `conic-gradient(${cssVar('--chart-empty', '#D2D5CE')} 0deg 360deg)`;
@@ -742,15 +745,17 @@
 
   async function loadWalletDetail() {
     const wallet = state.wallets.find(w => w.id === state.walletDetailId);
+    const nameEl = $('wallet-detail-name');
+    const balEl = $('wallet-detail-balance');
     if (!wallet) {
-      $('wallet-detail-name').textContent = 'Wallet not found';
-      $('wallet-detail-balance').textContent = '';
+      if (nameEl) nameEl.textContent = 'Wallet not found';
+      if (balEl) balEl.textContent = '';
       state.walletDetailTransactions = [];
       renderWalletDetailTransactions();
       return;
     }
-    $('wallet-detail-name').textContent = wallet.name;
-    $('wallet-detail-balance').textContent = `${fmtMoney(wallet.current_balance, wallet.currency || state.currency)} available`;
+    if (nameEl) nameEl.textContent = wallet.name;
+    if (balEl) balEl.textContent = `${fmtMoney(wallet.current_balance, wallet.currency || state.currency)} available`;
 
     const params = new URLSearchParams();
     params.set('walletId', wallet.id);
