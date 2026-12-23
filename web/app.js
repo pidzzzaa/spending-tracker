@@ -287,7 +287,7 @@
     $('page-title').textContent = meta.title;
     $('page-eyebrow').textContent = meta.eyebrow;
     const filterWrap = $('global-wallet-filter-wrap');
-    if (filterWrap) filterWrap.classList.toggle('hidden', !['dashboard', 'transactions'].includes(page));
+    if (filterWrap) filterWrap.classList.toggle('hidden', page !== 'transactions');
     // page-specific refreshes
     if (page === 'transactions') loadTransactions().catch(console.error);
     if (page === 'dashboard') loadDashboard().catch(console.error);
@@ -416,16 +416,12 @@
     if (!d) return;
     const cur = (state.wallets.find(w => w.id === state.selectedWalletId)?.currency) || state.currency;
 
-    $('metric-current').textContent = fmtMoney(d.current_money, cur);
-    $('metric-current-sub').textContent = state.selectedWalletId
-      ? `Balance for ${walletName(state.selectedWalletId)}`
-      : `Across ${state.wallets.length} wallet${state.wallets.length === 1 ? '' : 's'}`;
-
-    $('metric-spent').textContent = fmtMoney(d.total_spent, cur);
-    $('metric-spent-sub').textContent = `Last ${state.periodDays} days`;
-
-    $('metric-income').textContent = fmtMoney(d.total_income, cur);
-    $('metric-count').textContent = String(d.tx_count || 0);
+    const spent = $('metric-spent');
+    const spentSub = $('metric-spent-sub');
+    const income = $('metric-income');
+    if (spent) spent.textContent = fmtMoney(d.total_spent, cur);
+    if (spentSub) spentSub.textContent = `Last ${state.periodDays} days${state.selectedWalletId ? ' · ' + walletName(state.selectedWalletId) : ''}`;
+    if (income) income.textContent = fmtMoney(d.total_income, cur);
 
     renderPie(d.by_category || [], d.total_spent || 0, cur);
     renderHistory(d.history || [], cur);
@@ -1499,7 +1495,7 @@
           <div>
             <p class="finance-remaining-label">Remaining</p>
             <p class="finance-remaining">${escapeHtml(fmtMoney(remaining, cur))}</p>
-            <p class="finance-meta">Original ${escapeHtml(fmtMoney(r.amount, cur))} · Paid ${escapeHtml(fmtMoney(settled, cur))}${r.due_date ? ' · Due ' + escapeHtml(fmtDate(r.due_date)) : ''}</p>
+            <p class="finance-meta">Original ${escapeHtml(fmtMoney(r.amount, cur))} · Paid ${escapeHtml(fmtMoney(settled, cur))}${r.due_date ? ` · <span class="finance-due">Due ${escapeHtml(fmtDate(r.due_date))}</span>` : ''}</p>
           </div>
           <div class="finance-progress-track" aria-hidden="true"><div class="finance-progress-fill" style="width:${pct.toFixed(1)}%"></div></div>
           ${r.note ? `<p class="settings-desc">${escapeHtml(r.note)}</p>` : ''}
