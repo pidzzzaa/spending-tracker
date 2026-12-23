@@ -1397,11 +1397,20 @@
     `;
   }
 
+  function inferAmountFromMessage(message) {
+    const s = String(message || '');
+    // prefer patterns like 500, 500.50, php 500, 1,200.00
+    const m = s.match(/(?:php|₱)?\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)/i);
+    if (!m) return null;
+    const n = Number(String(m[1]).replace(/,/g, ''));
+    return (Number.isFinite(n) && n > 0) ? Math.round(n * 100) / 100 : null;
+  }
+
   function inferCreditCardFromMessage(message, parsed) {
     const cards = (state.creditCards && state.creditCards.cards) || [];
     if (!cards.length) return null;
     const msg = String(message || '').toLowerCase();
-    const cardIntent = /(credit\s*card|\bcard payment\b|\bpay\b.*\bcard\b|\bcard\b.*\bpay\b|\bbayad\b.*\bcard\b|\bcc\b|\bvisa\b|\bmastercard\b)/.test(msg);
+    const cardIntent = /(credit\s*card|\bcard payment\b|\bpay\b.*\bcard\b|\bcard\b.*\bpay\b|\bbayad\b.*\bcard\b|\bcc\b|\bvisa\b|\bmastercard\b|\bamex\b)/.test(msg);
     let card = null;
     // match by parsed wallet_name
     const name = String((parsed && (parsed.wallet_name || parsed.walletName)) || '').toLowerCase().trim();
@@ -1415,19 +1424,26 @@
     if (!card && cardIntent && cards.length === 1) card = cards[0];
     if (!card) return null;
 
+    const amount = (parsed && parsed.amount != null && Number.isFinite(Number(parsed.amount)) && Number(parsed.amount) > 0)
+      ? Number(parsed.amount)
+      : inferAmountFromMessage(message);
     const isPayment = /(pay|paid|bayad|payment|settle|bayaran)/.test(msg);
     const isCharge = /(charge|spent|spend|purchase|bili|gastos|use|used|swipe)/.test(msg);
     const type = (parsed && parsed.type === 'income') || (isPayment && !isCharge) ? 'income' : 'expense';
     return {
       ...parsed,
+      amount,
       type,
       wallet_id: 'cc:' + card.id,
       wallet_name: card.name,
       wallet_match: parsed && parsed.wallet_match && parsed.wallet_match !== 'missing' && parsed.wallet_match !== 'not_found' ? parsed.wallet_match : 'inferred',
       target_kind: 'credit_card',
       category: parsed?.category || (type === 'income' ? 'Payment' : 'Other'),
-      needs_review: !parsed?.amount,
-      auto_apply: !!parsed?.amount,
+      note: parsed?.note || (type === 'income' ? `Payment for ${card.name}` : `Charge on ${card.name}`),
+      occurredAt: parsed?.occurredAt || new Date().toISOString(),
+      confidence: Math.max(Number(parsed?.confidence || 0), 0.8),
+      needs_review: !amount,
+      auto_apply: !!amount,
     };
   }
 
@@ -1475,7 +1491,7 @@
 
       // If it's clearly a card message but missing amount, guide user (don't dead-end).
       if (isCard && !p.amount) {
-        thinking.innerHTML = `I detected a credit card action for <strong>${escapeHtml(p.wallet_name || 'your card')}</strong>, but I couldn't read the amount. Send it like: <em>pay 500 to ${escapeHtml(p.wallet_name || 'Visa')}</em> or <em>charge 200 ${escapeHtml(p.wallet_name || 'Visa')}</em>.`;
+        thinking.innerHTML = `I detected a credit card action for <strong>${escapeHtml(p.wallet_name || 'your card')}</strong>, but I couldn't read the amount. Send it like: <em>pay 500 ${escapeHtml(p.wallet_name || 'Visa')}</em> or <em>charge 200 ${escapeHtml(p.wallet_name || 'Visa')}</em>.`;
         populateTxWalletSelect();
         return;
       }
