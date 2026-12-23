@@ -1370,25 +1370,27 @@
 
   function parseCardHtml(p) {
     const cur = state.currency;
+    const isCard = String(p.wallet_id || '').startsWith('cc:');
     const wallet = p.wallet_name || 'Not specified';
     const amount = p.amount != null ? fmtMoney(p.amount, cur) : 'Not found';
     const review = p.needs_review
-      ? `<p class="parse-note">Needs review: ${!p.amount ? 'amount could not be read. ' : ''}${!p.wallet_id ? 'wallet not matched. ' : ''}${p.confidence < 0.6 ? 'low confidence.' : ''}</p>`
+      ? `<p class="parse-note">Needs review: ${!p.amount ? 'amount could not be read. ' : ''}${!p.wallet_id ? 'wallet/card not matched. ' : ''}${(p.confidence < (isCard ? 0.55 : 0.6)) ? 'low confidence.' : ''}</p>`
       : '';
+    const actionLabel = isCard ? (p.type === 'income' ? 'Save card payment' : 'Save card charge') : 'Save transaction';
     return `
       <div class="parse-card">
-        <p class="parse-title">Parsed transaction</p>
+        <p class="parse-title">${isCard ? 'Parsed credit card action' : 'Parsed transaction'}</p>
         <div class="parse-grid">
-          <div class="parse-field"><span class="parse-label">Type</span><span class="parse-value">${escapeHtml(p.type === 'income' ? 'Income' : 'Expense')}</span></div>
+          <div class="parse-field"><span class="parse-label">Type</span><span class="parse-value">${escapeHtml(isCard ? (p.type === 'income' ? 'Credit card payment' : 'Credit card charge') : (p.type === 'income' ? 'Income' : 'Expense'))}</span></div>
           <div class="parse-field"><span class="parse-label">Amount</span><span class="parse-value">${escapeHtml(amount)}</span></div>
           <div class="parse-field"><span class="parse-label">Category</span><span class="parse-value">${escapeHtml(p.category)}</span></div>
-          <div class="parse-field"><span class="parse-label">Wallet</span><span class="parse-value">${escapeHtml(wallet)}</span></div>
+          <div class="parse-field"><span class="parse-label">${isCard ? 'Credit card' : 'Wallet'}</span><span class="parse-value">${escapeHtml(wallet)}</span></div>
           <div class="parse-field" style="grid-column:1 / -1"><span class="parse-label">Note</span><span class="parse-value">${escapeHtml(p.note || '—')}</span></div>
           <div class="parse-field" style="grid-column:1 / -1"><span class="parse-label">Date</span><span class="parse-value">${escapeHtml(fmtDateTime(p.occurredAt))}</span></div>
         </div>
         ${review}
         <div class="parse-actions">
-          <button class="btn btn-primary btn-sm parse-save" data-wallet-id="${escapeHtml(p.wallet_id || '')}">Save transaction</button>
+          <button class="btn btn-primary btn-sm parse-save" data-wallet-id="${escapeHtml(p.wallet_id || '')}">${escapeHtml(actionLabel)}</button>
           <button class="btn btn-ghost btn-sm parse-edit">Edit manually</button>
         </div>
       </div>
@@ -1407,6 +1409,30 @@
       const data = await apiPost('/api/ai/parse', { message });
       const p = data.parsed;
       state.pendingParse = { ...p, raw_message: message };
+      const isCard = String(p.wallet_id || '').startsWith('cc:');
+      const shouldAutoApply = isCard && p.amount && !p.needs_review;
+
+      if (shouldAutoApply) {
+        const kind = p.type === 'income' ? 'payment' : 'charge';
+        thinking.innerHTML = `Read as <strong>${escapeHtml(kind === 'payment' ? 'credit card payment' : 'credit card charge')}</strong> of <strong>${escapeHtml(fmtMoney(p.amount, state.currency))}</strong> for <strong>${escapeHtml(p.wallet_name || 'credit card')}</strong>. Saving...`;
+        try {
+          await saveParsed(state.pendingParse, { silent: true });
+          thinking.innerHTML = `Saved <strong>${escapeHtml(kind === 'payment' ? 'credit card payment' : 'credit card charge')}</strong>: <strong>${escapeHtml(fmtMoney(p.amount, state.currency))}</strong> · <strong>${escapeHtml(p.wallet_name || 'credit card')}</strong>${p.note ? ` · ${escapeHtml(p.note)}` : ''}.`;
+        } catch (saveErr) {
+          thinking.innerHTML = `Parsed credit card action but could not save: <span style="color:#c4584a">${escapeHtml(saveErr.message)}</span>`;
+          $('chat-messages').insertAdjacentHTML('beforeend', parseCardHtml(p));
+          const card = $$('.parse-card').pop();
+          if (card) {
+            const saveBtn = card.querySelector('.parse-save');
+            if (saveBtn) saveBtn.addEventListener('click', () => saveParsed(state.pendingParse));
+            const editBtn = card.querySelector('.parse-edit');
+            if (editBtn) editBtn.addEventListener('click', () => { navigateTo('add'); fillManualFromParsed(state.pendingParse); });
+          }
+        }
+        populateTxWalletSelect();
+        return;
+      }
+
       // replace thinking with result summary + card
       const note = p.needs_review ? ' <span class="parse-note">(needs review)</span>' : '';
       thinking.innerHTML = `I read this as: <strong>${escapeHtml(p.type === 'income' ? 'Income' : 'Expense')}</strong> of <strong>${escapeHtml(fmtMoney(p.amount, state.currency))}</strong>${p.amount ? '' : ' (amount missing)'} in <strong>${escapeHtml(p.category)}</strong>${note}`;
@@ -1432,10 +1458,12 @@
     }
   }
 
-  async function saveParsed(p) {
+  async function saveParsed(p, opts = {}) {
+    const silent = !!opts.silent;
     if (!p || !p.wallet_id || !p.amount) {
-      toast('This parse needs review. Use "Edit manually" to complete it.', 'error');
-      return;
+      const msg = 'This parse needs review. Use "Edit manually" to complete it.';
+      if (!silent) toast(msg, 'error');
+      throw new Error(msg);
     }
     try {
       if (String(p.wallet_id).startsWith('cc:')) {
@@ -1446,19 +1474,20 @@
           note: p.note ? `${p.category || 'Card'} — ${p.note}` : (p.category || 'Card entry'),
           occurred_at: p.occurredAt,
         });
-        toast(kind === 'charge' ? 'Credit card charge saved.' : 'Credit card payment saved.');
+        if (!silent) toast(kind === 'charge' ? 'Credit card charge saved.' : 'Credit card payment saved.');
       } else {
         await apiPost('/api/transactions', {
           type: p.type, amount: p.amount, category: p.category, wallet_id: p.wallet_id,
           note: p.note, occurred_at: p.occurredAt, source: 'ai', raw_message: p.raw_message,
         });
-        toast('Transaction saved from chat.');
+        if (!silent) toast('Transaction saved from chat.');
       }
       state.pendingParse = null;
       $$('.parse-save').forEach(b => { b.disabled = true; b.textContent = 'Saved'; });
       await loadAll();
     } catch (err) {
-      toast(err.message, 'error');
+      if (!silent) toast(err.message, 'error');
+      throw err;
     }
   }
 
@@ -1469,7 +1498,16 @@
     $('tx-category').value = p.category || '';
     $('tx-note').value = p.note || '';
     $('tx-date').value = toLocalInputValue(p.occurredAt);
-    if (p.wallet_id && state.wallets.some(w => w.id === p.wallet_id)) $('tx-wallet').value = p.wallet_id;
+    if (p.wallet_id) {
+      const isCard = String(p.wallet_id).startsWith('cc:');
+      const exists = isCard
+        ? (state.creditCards.cards || []).some(c => 'cc:' + c.id === p.wallet_id)
+        : state.wallets.some(w => w.id === p.wallet_id);
+      if (exists) {
+        $('tx-wallet').value = p.wallet_id;
+        syncTxPaymentWalletRow();
+      }
+    }
     $('tx-amount').focus();
     toast('Parsed values loaded into the manual form.');
   }

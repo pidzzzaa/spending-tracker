@@ -744,10 +744,15 @@ async function aiParse(request, env, cors) {
   const message = sanitizeText(body.message, 1000);
   if (!message) return json({ error: 'message is required' }, 400, cors);
 
-  // gather wallets for context
+  // gather wallets/cards for context
   const { results: wallets } = await env.DB.prepare(`SELECT id, name, currency, current_balance FROM wallets ORDER BY created_at ASC`).all();
-  if (!wallets.length) {
-    return json({ error: 'No wallets found. Create a wallet first so the expense can be deducted.' }, 400, cors);
+  let creditCards = [];
+  try {
+    const cc = await env.DB.prepare(`SELECT id, name, currency, limit_amount FROM credit_cards ORDER BY created_at ASC`).all();
+    creditCards = cc.results || [];
+  } catch (_) { /* migration not applied yet */ }
+  if (!wallets.length && !creditCards.length) {
+    return json({ error: 'No wallets or credit cards found. Create one first.' }, 400, cors);
   }
 
   const provider = (env.AI_PROVIDER || 'groq').toLowerCase();
@@ -757,14 +762,15 @@ async function aiParse(request, env, cors) {
   }
 
   const walletNames = wallets.map(w => w.name);
+  const cardNames = creditCards.map(c => c.name);
   const today = new Date().toISOString().slice(0, 10);
-  const system = `You extract a spending transaction from a user's message.
+  const system = `You extract a spending/credit-card transaction from a user's message.
 Return ONLY a JSON object (no markdown, no explanation) with these keys:
 {
   "type": "expense" or "income",
   "amount": number (positive),
   "category": one of ${JSON.stringify(await getCategories(env))} or a short custom category,
-  "walletName": one of ${JSON.stringify(walletNames)} or null if not mentioned,
+  "walletName": one of ${JSON.stringify(walletNames)} or one of ${JSON.stringify(cardNames)} or null if not mentioned,
   "note": short description,
   "occurredAt": ISO 8601 datetime string (use ${today} if no date mentioned),
   "confidence": number from 0 to 1
@@ -772,12 +778,14 @@ Return ONLY a JSON object (no markdown, no explanation) with these keys:
 Rules:
 - amount must be a number, no currency symbols.
 - If the message says "received", "salary", "income", "top up", "deposit" => type income. Otherwise expense.
-- If wallet not mentioned, set walletName to null.
+- Credit card spending/charge uses type "expense" and walletName should be the credit card name.
+- Credit card payment / "pay credit card" / "paid my card" / "bayad credit card" uses type "income" and walletName should be the credit card name (this means paying the card / adding back available credit). Use category "Bills" or "Payment".
+- If wallet/card not mentioned, set walletName to null.
 - category should best match the purchase.
-- note should be concise (what was bought/paid).
+- note should be concise.
 - If you cannot extract an amount, set amount to null and confidence to 0.`;
 
-  const user = `Message: ${message}\nKnown wallets: ${walletNames.join(', ')}\nToday: ${today}`;
+  const user = `Message: ${message}\nKnown wallets: ${walletNames.join(', ') || '(none)'}\nKnown credit cards: ${cardNames.join(', ') || '(none)'}\nToday: ${today}`;
 
   let parsed;
   try {
@@ -790,14 +798,13 @@ Rules:
     return json({ error: 'AI parse failed: ' + (e.message || String(e)) }, 502, cors);
   }
 
-  // normalize + resolve wallet
-  const result = normalizeParsed(parsed, wallets);
+  const result = normalizeParsed(parsed, wallets, creditCards);
   result.raw_message = message;
   result.provider = provider;
-  return json({ parsed: result, wallets }, 200, cors);
+  return json({ parsed: result, wallets, creditCards }, 200, cors);
 }
 
-function normalizeParsed(p, wallets) {
+function normalizeParsed(p, wallets, creditCards = []) {
   const out = {};
   out.type = (String(p?.type || 'expense').toLowerCase() === 'income') ? 'income' : 'expense';
   const amt = Number(p?.amount);
@@ -810,19 +817,41 @@ function normalizeParsed(p, wallets) {
   out.occurredAt = dt.toISOString();
   out.confidence = Math.max(0, Math.min(1, Number(p?.confidence) || 0));
 
-  // wallet resolution
+  // wallet/card resolution
   const name = sanitizeText(p?.walletName || '', 60).toLowerCase();
-  let matched = null;
+  let matchedWallet = null;
+  let matchedCard = null;
   if (name) {
-    matched = wallets.find(w => w.name.toLowerCase() === name)
-      || wallets.find(w => w.name.toLowerCase().includes(name) || name.includes(w.name.toLowerCase()));
+    matchedCard = creditCards.find(c => c.name.toLowerCase() === name)
+      || creditCards.find(c => c.name.toLowerCase().includes(name) || name.includes(c.name.toLowerCase()));
+    if (!matchedCard) {
+      matchedWallet = wallets.find(w => w.name.toLowerCase() === name)
+        || wallets.find(w => w.name.toLowerCase().includes(name) || name.includes(w.name.toLowerCase()));
+    }
   }
-  // fallback to single wallet
-  if (!matched && wallets.length === 1) matched = wallets[0];
-  out.wallet_id = matched ? matched.id : null;
-  out.wallet_name = matched ? matched.name : (p?.walletName || null);
-  out.wallet_match = matched ? (name && matched.name.toLowerCase() === name ? 'exact' : (name ? 'fuzzy' : 'only')) : (name ? 'not_found' : 'missing');
-  out.needs_review = !out.amount || !out.wallet_id || out.confidence < 0.6;
+  // fallback to single wallet only when no card mentioned/matched and no wallets ambiguity
+  if (!matchedWallet && !matchedCard && !name && wallets.length === 1 && creditCards.length === 0) matchedWallet = wallets[0];
+
+  if (matchedCard) {
+    out.wallet_id = 'cc:' + matchedCard.id;
+    out.wallet_name = matchedCard.name;
+    out.wallet_match = (name && matchedCard.name.toLowerCase() === name) ? 'exact' : 'fuzzy';
+    out.target_kind = 'credit_card';
+  } else if (matchedWallet) {
+    out.wallet_id = matchedWallet.id;
+    out.wallet_name = matchedWallet.name;
+    out.wallet_match = (name && matchedWallet.name.toLowerCase() === name) ? 'exact' : (name ? 'fuzzy' : 'only');
+    out.target_kind = 'wallet';
+  } else {
+    out.wallet_id = null;
+    out.wallet_name = p?.walletName || null;
+    out.wallet_match = name ? 'not_found' : 'missing';
+    out.target_kind = null;
+  }
+  // credit card actions are safe to auto-apply when amount+card are clear
+  const cardAuto = out.target_kind === 'credit_card' && out.amount && out.confidence >= 0.55;
+  out.needs_review = !out.amount || !out.wallet_id || (out.target_kind === 'credit_card' ? out.confidence < 0.55 : out.confidence < 0.6);
+  out.auto_apply = !!cardAuto;
   return out;
 }
 
