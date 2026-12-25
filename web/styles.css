@@ -747,11 +747,12 @@ code {
   stroke-width: 1.8;
 }
 .history-chart-label {
-  font-size: 12px;
-  fill: var(--ink-soft);
+  font-size: 20px;
+  fill: var(--ink);
+  font-weight: 600;
 }
 .history-chart-label-y {
-  font-size: 11px;
+  font-size: 18px;
 }
 .history-chart-meta {
   margin-top: 8px;

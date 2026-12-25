@@ -560,8 +560,8 @@
     }
 
     const n = buckets.length;
-    const W = 620, H = 300;
-    const pad = { l: 64, r: 16, t: 20, b: 40 };
+    const W = 620, H = 340;
+    const pad = { l: 84, r: 18, t: 24, b: 52 };
     const iw = W - pad.l - pad.r;
     const ih = H - pad.t - pad.b;
     const maxVal = Math.max(...buckets.map(b => b.total), 1);
@@ -603,7 +603,7 @@
       const gy = pad.t + ih - f * ih;
       return `
         <line x1="${pad.l}" y1="${gy.toFixed(1)}" x2="${(W - pad.r).toFixed(1)}" y2="${gy.toFixed(1)}" class="history-grid-line" />
-        <text x="${(pad.l - 8).toFixed(1)}" y="${(gy + 4).toFixed(1)}" text-anchor="end" class="history-chart-label history-chart-label-y">${escapeHtml(shortMoney(maxY * f))}</text>
+        <text x="${(pad.l - 10).toFixed(1)}" y="${(gy + 5).toFixed(1)}" text-anchor="end" class="history-chart-label history-chart-label-y" font-size="20">${escapeHtml(shortMoney(maxY * f))}</text>
       `;
     }).join('');
 
@@ -611,7 +611,7 @@
     const xLabels = labelIdx.map((i, k) => {
       const anchor = k === 0 ? 'start' : 'end';
       const lx = k === 0 ? pad.l : (W - pad.r);
-      return `<text x="${lx.toFixed(1)}" y="${(H - 10).toFixed(1)}" text-anchor="${anchor}" class="history-chart-label">${escapeHtml(buckets[i].label)}</text>`;
+      return `<text x="${lx.toFixed(1)}" y="${(H - 10).toFixed(1)}" text-anchor="${anchor}" class="history-chart-label" font-size="22">${escapeHtml(buckets[i].label)}</text>`;
     }).join('');
 
     const trendLine = n > 1
