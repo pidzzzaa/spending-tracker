@@ -264,12 +264,17 @@
             </div>
 
             <div class="panel manual-panel">
-              <div class="panel-head">
+              <div class="panel-head manual-panel-head">
                 <div>
                   <p class="panel-eyebrow">Manual entry</p>
                   <h3 class="panel-title">Add transaction</h3>
                 </div>
+                <button type="button" class="btn btn-ghost btn-sm manual-toggle-btn" id="manual-toggle-btn" aria-expanded="false" aria-controls="manual-form-wrap">
+                  <span id="manual-toggle-label">Manual entry</span>
+                  <svg id="manual-toggle-icon" viewBox="0 0 24 24" fill="none" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
               </div>
+              <div id="manual-form-wrap" class="manual-form-wrap hidden">
               <form id="manual-form" class="manual-form">
                 <div class="form-row">
                   <label class="field-label" for="tx-type">Type</label>
@@ -309,6 +314,7 @@
                 <p id="manual-error" class="form-error"></p>
                 <button type="submit" class="btn btn-primary btn-full" id="manual-submit-btn">Save transaction</button>
               </form>
+              </div>
             </div>
           </div>
         </section>
@@ -395,18 +401,26 @@
         <!-- FINANCING -->
         <section id="page-financing" class="page">
           <div class="finance-summary" id="finance-summary"></div>
-          <div class="panel">
-            <div class="panel-head panel-head-wrap">
-              <div class="segmented" id="finance-kind-seg">
-                <button type="button" class="seg-btn active" data-finance-kind="lending">Lending</button>
-                <button type="button" class="seg-btn" data-finance-kind="debt">Debt</button>
-                <button type="button" class="seg-btn" data-finance-kind="credit">Credit cards</button>
-              </div>
+          <div class="finance-controls">
+            <div class="segmented finance-kind-seg" id="finance-kind-seg">
+              <button type="button" class="seg-btn active" data-finance-kind="lending">Lending</button>
+              <button type="button" class="seg-btn" data-finance-kind="debt">Debt</button>
+              <button type="button" class="seg-btn" data-finance-kind="credit">Credit cards</button>
+            </div>
+            <div class="finance-controls-right">
+              <select id="finance-sort" class="select select-sm finance-sort" aria-label="Sort financing records">
+                <option value="due_asc">Due date (nearest first)</option>
+                <option value="recent">Recently added</option>
+                <option value="amount_desc">Amount: highest</option>
+                <option value="amount_asc">Amount: lowest</option>
+              </select>
               <button class="btn btn-primary btn-sm" id="add-finance-btn">
                 <svg viewBox="0 0 24 24" fill="none" width="16" height="16"><path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
                 <span id="add-finance-label">Record lending</span>
               </button>
             </div>
+          </div>
+          <div class="panel finance-logs-panel">
             <p class="settings-desc finance-note" id="finance-note">Wallet is optional on every entry and repayment — choose "No wallet" to keep wallet balances untouched. These entries don't count as spending.</p>
             <div class="finance-grid" id="finance-grid">
               <p class="empty-hint">No lending or debt records yet.</p>

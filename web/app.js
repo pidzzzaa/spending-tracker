@@ -53,6 +53,7 @@
   }
 
   function chartColor(category, index) {
+    if (String(category).toLowerCase() === 'savings') return cssVar('--chart-savings', '#6B8F71');
     return cssVar(CHART_VARS[category] || `--chart-${(index % 5) + 1}`, '#4D594B');
   }
 
@@ -77,6 +78,14 @@
     const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw + 'T00:00:00' : raw);
     if (isNaN(d.getTime())) return raw;
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function fmtDateLong(iso) {
+    if (!iso) return '';
+    const raw = String(iso);
+    const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw + 'T00:00:00' : raw);
+    if (isNaN(d.getTime())) return raw;
+    return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   }
 
   function fmtDateTime(iso) {
@@ -551,8 +560,8 @@
     }
 
     const n = buckets.length;
-    const W = 620, H = 230;
-    const pad = { l: 52, r: 16, t: 14, b: 28 };
+    const W = 620, H = 290;
+    const pad = { l: 56, r: 16, t: 18, b: 36 };
     const iw = W - pad.l - pad.r;
     const ih = H - pad.t - pad.b;
     const maxVal = Math.max(...buckets.map(b => b.total), 1);
@@ -591,10 +600,13 @@
       `;
     }).join('');
 
-    const labelIdx = n >= 5 ? [0, Math.floor((n - 1) / 2), n - 1] : (n > 1 ? [0, n - 1] : [0]);
+    let labelIdx = n >= 5 ? [0, Math.floor((n - 1) / 2), n - 1] : (n > 1 ? [0, n - 1] : [0]);
+    // On dense charts skip the middle label to prevent overlap on phones.
+    if (n > 8) labelIdx = [0, n - 1];
     const xLabels = labelIdx.map((i, k) => {
       const anchor = k === 0 ? 'start' : (k === labelIdx.length - 1 ? 'end' : 'middle');
-      return `<text x="${x(i).toFixed(1)}" y="${(H - 6).toFixed(1)}" text-anchor="${anchor}" class="history-chart-label">${escapeHtml(buckets[i].label)}</text>`;
+      const lx = k === 0 ? Math.max(pad.l, x(i)) : (k === labelIdx.length - 1 ? Math.min(W - pad.r, x(i)) : x(i));
+      return `<text x="${lx.toFixed(1)}" y="${(H - 8).toFixed(1)}" text-anchor="${anchor}" class="history-chart-label">${escapeHtml(buckets[i].label)}</text>`;
     }).join('');
 
     const trendLine = n > 1
@@ -614,7 +626,7 @@
           <span><i class="history-dot history-dot-actual"></i>Spending</span>
           <span><i class="history-dot history-dot-trend"></i>Trend: <strong class="history-trend ${trendClass}">${trendText}</strong></span>
         </div>
-        <svg class="history-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Spending history line chart with trend line">
+        <svg class="history-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Spending history line chart with trend line">
           ${grid}
           ${trendLine}
           <path d="${area}" class="history-area"></path>
@@ -971,9 +983,10 @@
       const cur = g.currency || state.currency;
       const pct = g.target_amount > 0 ? Math.min(100, Math.round((g.current_amount / g.target_amount) * 100)) : 0;
       const f = g.forecast || {};
+      const rawMsg = String(f.message || '');
       const message = f.status === 'completed'
-        ? `Target reached!${f.completed_at ? ' Completed on ' + escapeHtml(fmtDate(f.completed_at)) + '.' : ''}`
-        : (f.message || 'Add money to estimate when you will reach this target.');
+        ? `Target reached!${f.completed_at ? ' Completed on ' + escapeHtml(fmtDateLong(f.completed_at)) + '.' : ''}`
+        : (f.eta ? escapeHtml(rawMsg.replace(/\son \d{4}-\d{2}-\d{2}\b/, ' on ' + fmtDateLong(f.eta))) : escapeHtml(rawMsg || 'Add money to estimate when you will reach this target.'));
       const contribs = (g.contributions || []).slice(0, 5);
       const contribHtml = contribs.length
         ? contribs.map(c => `
@@ -993,7 +1006,7 @@
           <div class="goal-card-top">
             <div>
               <p class="goal-name">${escapeHtml(g.name)}</p>
-              <p class="goal-date">${g.target_date ? 'Target date: ' + escapeHtml(fmtDate(g.target_date)) : 'No deadline set'}</p>
+              <p class="goal-date">${g.target_date ? 'Target date: ' + escapeHtml(fmtDateLong(g.target_date)) : 'No deadline set'}</p>
             </div>
             <div class="goal-actions">
               <button class="icon-btn btn-edit-goal" data-id="${escapeHtml(g.id)}" title="Edit goal" aria-label="Edit goal">
@@ -1468,10 +1481,11 @@
       }
       state.pendingParse = { ...p, raw_message: message };
       const isCard = String(p.wallet_id || '').startsWith('cc:');
-      // For credit-card actions, auto-save when we have a card+amount (no confirmation).
-      const shouldAutoApply = isCard && !!p.amount;
+      // Auto-save card actions and wallet expenses right away (no confirmation).
+      const shouldAutoApplyCard = isCard && !!p.amount;
+      const shouldAutoApplyWalletExpense = !isCard && p.type === 'expense' && !!p.amount && !!p.wallet_id;
 
-      if (shouldAutoApply) {
+      if (shouldAutoApplyCard) {
         const kind = p.type === 'income' ? 'payment' : 'charge';
         thinking.innerHTML = `Read as <strong>${escapeHtml(kind === 'payment' ? 'credit card payment' : 'credit card charge')}</strong> of <strong>${escapeHtml(fmtMoney(p.amount, state.currency))}</strong> for <strong>${escapeHtml(p.wallet_name || 'credit card')}</strong>. Saving...`;
         try {
@@ -1479,6 +1493,26 @@
           thinking.innerHTML = `Saved <strong>${escapeHtml(kind === 'payment' ? 'credit card payment' : 'credit card charge')}</strong>: <strong>${escapeHtml(fmtMoney(p.amount, state.currency))}</strong> · <strong>${escapeHtml(p.wallet_name || 'credit card')}</strong>${p.note ? ` · ${escapeHtml(p.note)}` : ''}.`;
         } catch (saveErr) {
           thinking.innerHTML = `Could not save credit card action: <span style="color:#c4584a">${escapeHtml(saveErr.message)}</span>`;
+          $('chat-messages').insertAdjacentHTML('beforeend', parseCardHtml(p));
+          const card = $$('.parse-card').pop();
+          if (card) {
+            const saveBtn = card.querySelector('.parse-save');
+            if (saveBtn) saveBtn.addEventListener('click', () => saveParsed(state.pendingParse));
+            const editBtn = card.querySelector('.parse-edit');
+            if (editBtn) editBtn.addEventListener('click', () => { navigateTo('add'); fillManualFromParsed(state.pendingParse); });
+          }
+        }
+        populateTxWalletSelect();
+        return;
+      }
+
+      if (shouldAutoApplyWalletExpense) {
+        thinking.innerHTML = `Read as <strong>Expense</strong> of <strong>${escapeHtml(fmtMoney(p.amount, state.currency))}</strong> in <strong>${escapeHtml(p.category || 'Other')}</strong>${p.wallet_name ? ` from <strong>${escapeHtml(p.wallet_name)}</strong>` : ''}. Saving...`;
+        try {
+          await saveParsed(state.pendingParse, { silent: true });
+          thinking.innerHTML = `Saved <strong>Expense</strong>: <strong>${escapeHtml(fmtMoney(p.amount, state.currency))}</strong> · <strong>${escapeHtml(p.category || 'Other')}</strong>${p.wallet_name ? ` · ${escapeHtml(p.wallet_name)}` : ''}${p.note ? ` · ${escapeHtml(p.note)}` : ''}.`;
+        } catch (saveErr) {
+          thinking.innerHTML = `Could not save expense: <span style="color:#c4584a">${escapeHtml(saveErr.message)}</span>`;
           $('chat-messages').insertAdjacentHTML('beforeend', parseCardHtml(p));
           const card = $$('.parse-card').pop();
           if (card) {
@@ -1558,7 +1592,17 @@
     }
   }
 
+  function expandManualForm() {
+    const manualWrap = $('manual-form-wrap');
+    const manualToggle = $('manual-toggle-btn');
+    if (manualWrap) manualWrap.classList.remove('hidden');
+    if (manualToggle) manualToggle.setAttribute('aria-expanded', 'true');
+    const lbl = $('manual-toggle-label');
+    if (lbl) lbl.textContent = 'Hide manual entry';
+  }
+
   function fillManualFromParsed(p) {
+    expandManualForm();
     $('tx-type').value = p.type || 'expense';
     setManualType(p.type || 'expense');
     $('tx-amount').value = p.amount || '';
@@ -1748,6 +1792,11 @@
     if (note) note.textContent = state.financingKind === 'credit'
       ? 'Credit card charges use your limit only (no wallet deduction). Card payments can be paid from a wallet or marked “Not from wallet”.'
       : 'Wallet is optional on every entry and repayment — choose "No wallet" to keep wallet balances untouched. These entries don\'t count as spending.';
+    const sortSel = $('finance-sort');
+    if (sortSel) {
+      sortSel.value = state.financeSort || 'due_asc';
+      sortSel.classList.toggle('hidden', state.financingKind === 'credit');
+    }
 
     const grid = $('finance-grid');
     if (!grid) return;
@@ -1830,6 +1879,27 @@
     }
 
     const list = records.filter(r => r.kind === state.financingKind);
+    const sort = state.financeSort || 'due_asc';
+    const dueTs = (r) => {
+      if (!r.due_date) return null;
+      const t = new Date(String(r.due_date).length <= 10 ? String(r.due_date) + 'T00:00:00' : r.due_date).getTime();
+      return Number.isFinite(t) ? t : null;
+    };
+    const createdTs = (r) => {
+      const t = new Date(r.created_at || r.occurred_at || 0).getTime();
+      return Number.isFinite(t) ? t : 0;
+    };
+    list.sort((a, b) => {
+      if (sort === 'recent') return createdTs(b) - createdTs(a) || String(b.id||'').localeCompare(String(a.id||''));
+      if (sort === 'amount_desc') return num(b.amount,0) - num(a.amount,0) || (dueTs(a) ?? Infinity) - (dueTs(b) ?? Infinity);
+      if (sort === 'amount_asc') return num(a.amount,0) - num(b.amount,0) || (dueTs(a) ?? Infinity) - (dueTs(b) ?? Infinity);
+      // due_asc default: nearest due first, no due date last
+      const da = dueTs(a), db = dueTs(b);
+      if (da == null && db == null) return createdTs(b) - createdTs(a);
+      if (da == null) return 1;
+      if (db == null) return -1;
+      return da - db || createdTs(b) - createdTs(a);
+    });
     if (!list.length) {
       grid.innerHTML = `<p class="empty-hint">No ${state.financingKind === 'lending' ? 'lending' : 'debt'} records yet.</p>`;
       return;
@@ -2287,6 +2357,16 @@
     $('manual-form').addEventListener('submit', handleManualSubmit);
 
     // Chat
+    const manualToggle = $('manual-toggle-btn');
+    const manualWrap = $('manual-form-wrap');
+    if (manualToggle && manualWrap) {
+      manualToggle.addEventListener('click', () => {
+        const open = manualWrap.classList.toggle('hidden') === false;
+        manualToggle.setAttribute('aria-expanded', String(open));
+        const lbl = $('manual-toggle-label');
+        if (lbl) lbl.textContent = open ? 'Hide manual entry' : 'Manual entry';
+      });
+    }
     $('chat-send-btn').addEventListener('click', handleChatSend);
     $('chat-input').addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {

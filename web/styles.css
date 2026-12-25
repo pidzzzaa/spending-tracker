@@ -68,6 +68,7 @@
   --chart-3: #717C6E;
   --chart-4: #90998D;
   --chart-5: #D2D5CE;
+  --chart-savings: #6F8F72;
 }
 
 /* ============ Dark theme (strict 5-color palette) ============ */
@@ -112,6 +113,7 @@ html[data-theme="dark"] {
   --chart-3: #717C6E;
   --chart-4: #4D594B;
   --chart-5: #141F13;
+  --chart-savings: #A8C3A1;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -679,7 +681,7 @@ code {
 .period-btn.active { background: var(--teal-soft); color: var(--teal); }
 
 .history-chart {
-  min-height: 260px;
+  min-height: 300px;
   padding-top: 4px;
 }
 .history-chart-wrap {
@@ -745,15 +747,15 @@ code {
   stroke-width: 1.8;
 }
 .history-chart-label {
-  font-size: 10px;
+  font-size: 11px;
   fill: var(--ink-soft);
 }
 .history-chart-meta {
-  margin-top: 6px;
+  margin-top: 8px;
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-muted);
 }
 .empty-hint {
@@ -1497,6 +1499,27 @@ code {
 .finance-summary.finance-summary-credit {
   display: block;
 }
+.finance-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 0 0 16px;
+  flex-wrap: wrap;
+}
+.finance-kind-seg .seg-btn {
+  min-height: 44px;
+  padding: 10px 16px;
+}
+.finance-controls-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.finance-sort { min-width: 190px; min-height: 44px; }
+#add-finance-btn { min-height: 44px; }
+.finance-logs-panel { margin-top: 0; }
 .cc-dash { display: flex; flex-direction: column; gap: 16px; }
 .cc-metrics {
   display: grid;
@@ -1698,6 +1721,9 @@ code {
   .panel { padding: 20px; }
   .topbar { flex-direction: column; align-items: flex-start; }
   .topbar-right { width: 100%; justify-content: space-between; }
+  .finance-controls { flex-direction: column; align-items: stretch; }
+  .finance-controls-right { width: 100%; justify-content: space-between; }
+  .finance-sort { flex: 1; min-width: 0; }
   .wallet-filter-wrap { flex: 1; min-width: 0; }
   .tx-table-wrap { display: none; }
   .tx-list-mobile { display: flex; flex-direction: column; }
@@ -1725,3 +1751,8 @@ code {
   .mobile-nav { padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); gap: 0; }
   .mobile-nav-item { min-width: 0; flex: 1; padding: 6px 2px; font-size: 9px; }
 }
+
+.manual-panel-head { align-items: center; }
+.manual-toggle-btn { min-height: 44px; white-space: nowrap; }
+.manual-form-wrap.hidden { display: none !important; }
+.manual-form-wrap { margin-top: 4px; }
