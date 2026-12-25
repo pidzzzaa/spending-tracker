@@ -560,8 +560,8 @@
     }
 
     const n = buckets.length;
-    const W = 620, H = 290;
-    const pad = { l: 56, r: 16, t: 18, b: 36 };
+    const W = 620, H = 300;
+    const pad = { l: 64, r: 16, t: 20, b: 40 };
     const iw = W - pad.l - pad.r;
     const ih = H - pad.t - pad.b;
     const maxVal = Math.max(...buckets.map(b => b.total), 1);
@@ -590,23 +590,28 @@
 
     const line = buckets.map((b, i) => `${i ? 'L' : 'M'} ${x(i).toFixed(1)} ${y(b.total).toFixed(1)}`).join(' ');
     const area = `${line} L ${x(n - 1).toFixed(1)} ${(pad.t + ih).toFixed(1)} L ${x(0).toFixed(1)} ${(pad.t + ih).toFixed(1)} Z`;
-    const shortMoney = (v) => fmtMoney(Math.round(v), currency).replace(/\.00$/, '');
+    const shortMoney = (v) => {
+      const n = Math.round(Number(v) || 0);
+      const cur = (currency || state.currency || 'PHP').toUpperCase();
+      const sym = { PHP: '₱', USD: '$', EUR: '€', GBP: '£', JPY: '¥' }[cur] || '';
+      if (n >= 1000000) return sym + (n / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
+      if (n >= 1000) return sym + (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'k';
+      return sym + String(n);
+    };
 
     const grid = [0, 0.5, 1].map(f => {
       const gy = pad.t + ih - f * ih;
       return `
         <line x1="${pad.l}" y1="${gy.toFixed(1)}" x2="${(W - pad.r).toFixed(1)}" y2="${gy.toFixed(1)}" class="history-grid-line" />
-        <text x="${(pad.l - 6).toFixed(1)}" y="${(gy + 3).toFixed(1)}" text-anchor="end" class="history-chart-label">${escapeHtml(shortMoney(maxY * f))}</text>
+        <text x="${(pad.l - 8).toFixed(1)}" y="${(gy + 4).toFixed(1)}" text-anchor="end" class="history-chart-label history-chart-label-y">${escapeHtml(shortMoney(maxY * f))}</text>
       `;
     }).join('');
 
-    let labelIdx = n >= 5 ? [0, Math.floor((n - 1) / 2), n - 1] : (n > 1 ? [0, n - 1] : [0]);
-    // On dense charts skip the middle label to prevent overlap on phones.
-    if (n > 8) labelIdx = [0, n - 1];
+    let labelIdx = n > 1 ? [0, n - 1] : [0];
     const xLabels = labelIdx.map((i, k) => {
-      const anchor = k === 0 ? 'start' : (k === labelIdx.length - 1 ? 'end' : 'middle');
-      const lx = k === 0 ? Math.max(pad.l, x(i)) : (k === labelIdx.length - 1 ? Math.min(W - pad.r, x(i)) : x(i));
-      return `<text x="${lx.toFixed(1)}" y="${(H - 8).toFixed(1)}" text-anchor="${anchor}" class="history-chart-label">${escapeHtml(buckets[i].label)}</text>`;
+      const anchor = k === 0 ? 'start' : 'end';
+      const lx = k === 0 ? pad.l : (W - pad.r);
+      return `<text x="${lx.toFixed(1)}" y="${(H - 10).toFixed(1)}" text-anchor="${anchor}" class="history-chart-label">${escapeHtml(buckets[i].label)}</text>`;
     }).join('');
 
     const trendLine = n > 1
@@ -2468,6 +2473,11 @@
         state.financingKind = btn.dataset.financeKind;
         renderFinancing();
       });
+    });
+    const financeSort = $('finance-sort');
+    if (financeSort) financeSort.addEventListener('change', () => {
+      state.financeSort = financeSort.value || 'due_asc';
+      renderFinancing();
     });
     $('add-finance-btn').addEventListener('click', () => {
       if (state.financingKind === 'credit') openCcModal(null);
